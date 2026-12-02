@@ -17,6 +17,10 @@ use beads_core::inventory::{self, CostLine, Inventory, Stock};
 use beads_core::manual::{ManualDesign, ManualItem};
 use beads_core::pattern::{arrange_random, arrange_symmetric, auto_random, auto_symmetric, move_item};
 use beads_core::render::{self, Fit, Rgba};
+use beads_core::wire::{
+    self, gauge_mm, link_letter, Connector, LoopStyle, Metal, Temper, WireDesign, WireDrawing, WireLink, WireMode,
+    WireStroke, WireView, GAUGE_CHOICES, MAX_BEADS_PER_LINK, MAX_LINKS,
+};
 use beads_core::{
     Background, BeadCatalog, ClaspInfo, Design, DesignMode, Parts, Pattern, Placed, Rng, Settings, MAX_PATTERNS,
     PATTERN_SIZE,
@@ -75,9 +79,10 @@ enum Tab {
     Pendants,
     Bookmarks,
     BeadMaker,
+    Wire,
 }
 
-const TABS: [(Tab, &str); 12] = [
+const TABS: [(Tab, &str); 13] = [
     (Tab::Main, "Main"),
     (Tab::EditPatterns, "Edit Patterns"),
     (Tab::Circular, "Circular Design"),
@@ -90,6 +95,7 @@ const TABS: [(Tab, &str); 12] = [
     (Tab::Pendants, "Pendants"),
     (Tab::Bookmarks, "Bookmarks"),
     (Tab::BeadMaker, "Bead Maker"),
+    (Tab::Wire, "Wire Links"),
 ];
 
 /// The folders listed on the "Bead & Clasp Folders" tab.
@@ -172,6 +178,8 @@ enum EditTool {
 struct UndoEntry {
     label: String,
     design: Design,
+    /// The Wire Links design at the same moment (so Undo covers both tabs).
+    wire: WireDesign,
 }
 
 /// What to do after the "save changes?" question is answered.
@@ -253,6 +261,8 @@ enum Action {
     MakerChoosePhoto,
     /// Bead Maker: use this picture from the Textures folder.
     MakerUsePhoto(PathBuf),
+    /// Wire Links: add the bead chosen in the list to the selected link (double-click).
+    WireAddSelected,
     Quit,
 }
 
@@ -369,6 +379,18 @@ pub struct BeadApp {
     bookmark_preview: Vec<Placed>,
     bookmark_info: String,
     bookmarks_loaded_from: String,
+
+    /// Wire Links tab: the design, the file it's kept in between runs
+    /// (`WireDesign.txt` next to the settings), and whether that file needs writing.
+    wire: WireDesign,
+    wire_path: PathBuf,
+    wire_unsaved: bool,
+    /// Which link "+ Bead" buttons and the highlight refer to.
+    wire_selected: usize,
+    /// Chain view: hanging from its ends (else straight), and how far apart
+    /// the ends are, as a fraction of the length.
+    wire_hanging: bool,
+    wire_spread: f64,
 }
 
 impl BeadApp {
@@ -481,6 +503,12 @@ impl BeadApp {
             bookmark_preview: Vec::new(),
             bookmark_info: String::new(),
             bookmarks_loaded_from: String::new(),
+            wire: WireDesign::default(),
+            wire_path: PathBuf::new(),
+            wire_unsaved: false,
+            wire_selected: 0,
+            wire_hanging: false,
+            wire_spread: 0.55,
         };
         app.guess_missing_folders();
         app.load_beads();
@@ -491,6 +519,18 @@ impl BeadApp {
         app.inventory = platform::read_to_string(&app.inventory_path)
             .map(|t| Inventory::from_csv(&t))
             .unwrap_or_default();
+        app.wire_path = app.settings_path.with_file_name("WireDesign.txt");
+        if let Ok(text) = platform::read_to_string(&app.wire_path) {
+            let (w, missing) = WireDesign::from_text(&text, &app.catalog);
+            app.wire = w;
+            if !missing.is_empty() {
+                app.status = format!(
+                    "Wire Links design: {} bead(s) not found ({})",
+                    missing.len(),
+                    missing.join(", ")
+                );
+            }
+        }
         app.save_settings();
         app.draw_design();
         if platform::IS_WEB {
@@ -620,6 +660,15 @@ impl BeadApp {
     }
 
     fn load_beads(&mut self) {
+        // Bead numbers change when the folder is re-read: keep the wire design by name.
+        let wire_text = (!self.catalog.is_empty()).then(|| self.wire.to_text(&self.catalog));
+        self.load_beads_inner();
+        if let Some(text) = wire_text {
+            self.wire = WireDesign::from_text(&text, &self.catalog).0;
+        }
+    }
+
+    fn load_beads_inner(&mut self) {
         self.catalog.clear();
         self.images.clear();
         self.design.patterns = [Pattern::default(); MAX_PATTERNS];
@@ -859,6 +908,7 @@ impl BeadApp {
         self.undo.push(UndoEntry {
             label: label.clone(),
             design: before,
+            wire: self.wire.clone(),
         });
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -873,12 +923,32 @@ impl BeadApp {
         self.push_entry(before, false);
     }
 
+    /// Records the Wire Links design as it was before a change on its tab.
+    /// `merge`: part of a drag, so the whole drag is one step.
+    fn push_wire_undo(&mut self, before: WireDesign, label: String, merge: bool) {
+        if merge && self.redo.is_empty() && self.merge_label.as_deref() == Some(label.as_str()) {
+            return;
+        }
+        self.undo.push(UndoEntry {
+            label: label.clone(),
+            design: self.design.clone(),
+            wire: before,
+        });
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.merge_label = merge.then_some(label);
+    }
+
     fn undo_once(&mut self) -> Option<String> {
         let entry = self.undo.pop()?;
         let now = std::mem::replace(&mut self.design, entry.design);
+        let now_wire = std::mem::replace(&mut self.wire, entry.wire);
         self.redo.push(UndoEntry {
             label: entry.label.clone(),
             design: now,
+            wire: now_wire,
         });
         Some(entry.label)
     }
@@ -886,9 +956,11 @@ impl BeadApp {
     fn redo_once(&mut self) -> Option<String> {
         let entry = self.redo.pop()?;
         let now = std::mem::replace(&mut self.design, entry.design);
+        let now_wire = std::mem::replace(&mut self.wire, entry.wire);
         self.undo.push(UndoEntry {
             label: entry.label.clone(),
             design: now,
+            wire: now_wire,
         });
         Some(entry.label)
     }
@@ -896,6 +968,9 @@ impl BeadApp {
     /// After undo/redo: follow the restored design's selected pattern and redraw.
     fn after_history_move(&mut self, what: &str, label: Option<String>) {
         self.merge_label = None;
+        // The wire design may have changed too: keep its file and selection in step.
+        self.wire_selected = self.wire_selected.min(self.wire.links.len().saturating_sub(1));
+        self.save_wire_autosave();
         self.current_pat = self.design.active_pattern;
         self.selected = [false; PATTERN_SIZE];
         self.draw_design();
@@ -1085,6 +1160,21 @@ impl BeadApp {
                 self.after_history_move("Went forward to after", last);
             }
             ToggleHistory => self.show_history = !self.show_history,
+            WireAddSelected => {
+                let before = self.wire.clone();
+                let op = if self.wire.links.is_empty() {
+                    WireOp::AddLink
+                } else {
+                    WireOp::AddBead(self.wire_selected.min(self.wire.links.len() - 1))
+                };
+                self.wire_link_op(op);
+                if self.wire != before {
+                    let label = self.wire.describe_change(&before);
+                    self.push_wire_undo(before, label, false);
+                    self.wire_unsaved = true;
+                    self.status = format!("Added to Link {}.", link_letter(self.wire_selected));
+                }
+            }
             ToggleAbout => self.show_about = !self.show_about,
             PrintPdf => self.print_pdf(ctx),
             SetLength(inches) => {
@@ -1972,6 +2062,8 @@ impl BeadApp {
     }
 
     fn bead_list_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // Double-clicking a bead (in the list or its preview) adds it to the design.
+        let mut double_clicked = false;
         if ui
             .add(colour_button("Bead Folder…", FILE_TAN))
             .on_hover_text("Choose the folder that holds your bead pictures")
@@ -2047,8 +2139,13 @@ impl BeadApp {
                             ui.painter()
                                 .rect_filled(sw, 2.0, Color32::from_rgb(c.rgb[0], c.rgb[1], c.rgb[2]));
                         }
-                        if ui.selectable_label(self.list_selection == Some(i), name).clicked() {
+                        let resp = ui.selectable_label(self.list_selection == Some(i), name);
+                        if resp.clicked() {
                             self.list_selection = Some(i);
+                        }
+                        if resp.double_clicked() {
+                            self.list_selection = Some(i);
+                            double_clicked = true;
                         }
                     });
                 }
@@ -2056,7 +2153,14 @@ impl BeadApp {
 
         ui.separator();
         if let Some(info) = self.list_selection.and_then(|i| self.catalog.get(i)) {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(120.0), Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(120.0), Sense::click());
+            let hint = match self.tab {
+                Tab::Wire => "Double-click to add this bead to the selected link",
+                _ => "Double-click to put this bead in the next empty place in the pattern",
+            };
+            if resp.on_hover_text(hint).double_clicked() {
+                double_clicked = true;
+            }
             ui.painter().rect_filled(rect, 4.0, Color32::WHITE);
             if let Some(img) = info.image_path.as_deref().and_then(|p| self.images.get(ui.ctx(), p)) {
                 paint_thumb(
@@ -2079,6 +2183,18 @@ impl BeadApp {
                 catalog::px_to_mm(info.width_px as f64),
                 catalog::px_to_mm(info.height_px as f64)
             ));
+        }
+        if double_clicked && self.list_selection.is_some() {
+            match self.tab {
+                Tab::Wire => actions.push(Action::WireAddSelected),
+                _ => {
+                    let pattern = &self.design.patterns[self.current_pat];
+                    match (0..PATTERN_SIZE).find(|&s| pattern.get(s).is_none()) {
+                        Some(slot) => actions.push(Action::SelectIntoSlot(slot)),
+                        None => self.status = format!("Pattern {} is full.", self.current_pat + 1),
+                    }
+                }
+            }
         }
     }
 
@@ -3229,11 +3345,22 @@ impl BeadApp {
     fn inventory_tab(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // How many of each part this design uses (by name).
-        let in_design: std::collections::HashMap<String, usize> = self
+        let mut in_design: std::collections::HashMap<String, usize> = self
             .cost_lines
             .iter()
             .map(|l| (inventory::base_name(&l.name).to_lowercase(), l.needed))
             .collect();
+        // Wire Links supplies (wire by the inch, jump rings, head pins, ear wires).
+        let wire_items: Vec<(usize, String)> = self
+            .wire
+            .report(&parts!(self), self.design.clasp)
+            .items
+            .into_iter()
+            .filter(|(_, n)| self.catalog.find_by_name(n).is_none() && !n.ends_with(" (clasp)"))
+            .collect();
+        for (count, name) in &wire_items {
+            in_design.entry(name.to_lowercase()).or_insert(*count);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Find:");
             ui.text_edit_singleline(&mut self.inventory_filter);
@@ -3286,6 +3413,9 @@ impl BeadApp {
             if !rows.iter().any(|r| r.0 == p.name) {
                 rows.push((p.name.clone(), "Pendant", p.image_path.clone(), None));
             }
+        }
+        for (_, name) in &wire_items {
+            rows.push((name.clone(), "Wire", None, None));
         }
         let filter = self.inventory_filter.to_lowercase();
         let only_design = self.inventory_only_design;
@@ -4493,6 +4623,716 @@ impl BeadApp {
         }
     }
 
+    // ----- Wire Links tab ---------------------------------------------------------
+
+    /// What "+ Bead", "− Bead" etc. do to the link list (applied after drawing the list).
+    fn wire_link_op(&mut self, op: WireOp) {
+        self.wire_link_op_inner(op);
+        // Links left with no beads are tidied away, except the one being filled in.
+        self.wire_selected = self.wire.remove_empty_links(self.wire_selected);
+    }
+
+    fn wire_link_op_inner(&mut self, op: WireOp) {
+        let links = &mut self.wire.links;
+        match op {
+            WireOp::Select(i) => self.wire_selected = i,
+            WireOp::AddLink => {
+                if links.len() < MAX_LINKS {
+                    links.push(WireLink::default());
+                    self.wire_selected = links.len() - 1;
+                    // Start it with the bead picked in the list, if any.
+                    if let Some(b) = self.list_selection {
+                        links[self.wire_selected].beads.push(b);
+                    }
+                }
+            }
+            WireOp::AddBead(i) => match (self.list_selection, links.get_mut(i)) {
+                (Some(b), Some(l)) if l.beads.len() < MAX_BEADS_PER_LINK => {
+                    l.beads.push(b);
+                    self.wire_selected = i;
+                }
+                (None, _) => self.status = "Pick a bead in the list on the left first.".into(),
+                _ => self.status = format!("A link holds at most {MAX_BEADS_PER_LINK} beads."),
+            },
+            WireOp::MoveBead(fi, fk, ti, tk) => {
+                if self.wire.move_bead(fi, fk, ti, tk) {
+                    self.wire_selected = ti;
+                } else if ti != fi
+                    && self
+                        .wire
+                        .links
+                        .get(ti)
+                        .is_some_and(|l| l.beads.len() >= MAX_BEADS_PER_LINK)
+                {
+                    self.status = format!("Link {} is full ({MAX_BEADS_PER_LINK} beads).", link_letter(ti));
+                }
+            }
+            WireOp::RemoveBead(i, k) => {
+                if let Some(l) = links.get_mut(i) {
+                    if k < l.beads.len() {
+                        l.beads.remove(k);
+                    }
+                }
+            }
+            WireOp::Move(i, up) => {
+                let j = if up {
+                    i.checked_sub(1)
+                } else {
+                    Some(i + 1).filter(|&j| j < links.len())
+                };
+                if let Some(j) = j {
+                    links.swap(i, j);
+                    self.wire_selected = j;
+                }
+            }
+            WireOp::Duplicate(i) => {
+                if links.len() < MAX_LINKS && i < links.len() {
+                    let copy = links[i].clone();
+                    links.insert(i + 1, copy);
+                    self.wire_selected = i + 1;
+                }
+            }
+            WireOp::Delete(i) => {
+                if i < links.len() {
+                    links.remove(i);
+                    self.wire_selected = self.wire_selected.min(links.len().saturating_sub(1));
+                }
+            }
+        }
+    }
+
+    /// Automatic Pattern on the Wire Links tab: 2-3 beads from the chosen folder
+    /// (in the chosen colour scheme) arranged as focal and accent links.
+    fn wire_auto(&mut self) {
+        let usable = |b: &beads_core::BeadInfo| {
+            !b.name.to_lowercase().contains("pendant")
+                && catalog::px_to_mm(b.width_px.max(b.height_px) as f64) <= wire::AUTO_MAX_BEAD_MM
+        };
+        let mut pool: Vec<usize> = (0..self.catalog.len())
+            .filter(|&i| self.in_current_folder(i) && self.catalog.get(i).is_some_and(usable))
+            .collect();
+        if pool.is_empty() {
+            pool = (0..self.catalog.len())
+                .filter(|&i| self.catalog.get(i).is_some_and(usable))
+                .collect();
+        }
+        if pool.is_empty() {
+            self.status = "No beads to choose from: choose a Bead Folder first.".into();
+            return;
+        }
+        let n = self.rng.between(2, 3);
+        let scheme = ColourScheme::from_key(&self.settings.auto_colours).unwrap_or_default();
+        let coloured: Vec<(usize, BeadColour)> = pool
+            .iter()
+            .filter_map(|&b| self.colours.get(b).copied().flatten().map(|c| (b, c)))
+            .collect();
+        let chosen = if scheme != ColourScheme::Any && coloured.len() >= 2 {
+            colours::choose_beads(&coloured, n, scheme, &mut self.rng)
+        } else {
+            self.rng.shuffle(&mut pool);
+            pool.truncate(n);
+            pool
+        };
+        self.wire.links = wire::auto_links(&chosen, &self.catalog, self.wire.mode, &mut self.rng);
+        self.wire.length_adjust = 0;
+        self.wire_selected = 0;
+        self.status = format!(
+            "Automatic pattern: {} link(s) from {} bead(s). Change any link, or press again for another.",
+            self.wire.links.len(),
+            chosen.len()
+        );
+    }
+
+    fn save_wire_autosave(&mut self) {
+        if let Some(dir) = self.wire_path.parent() {
+            let _ = platform::create_dir_all(dir);
+        }
+        if let Err(e) = platform::write(&self.wire_path, self.wire.to_text(&self.catalog)) {
+            self.status = format!("Could not save {}: {e}", self.wire_path.display());
+        }
+        self.wire_unsaved = false;
+    }
+
+    fn open_wire(&mut self, path: &Path) {
+        let text = match platform::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = format!("Could not open {}: {e}", path.display());
+                return;
+            }
+        };
+        if !WireDesign::is_wire_file(&text) {
+            self.status = format!("{} isn't a Wire Links design.", path.display());
+            return;
+        }
+        let (w, missing) = WireDesign::from_text(&text, &self.catalog);
+        self.wire = w;
+        self.wire_selected = 0;
+        self.tab = Tab::Wire;
+        self.save_wire_autosave();
+        self.status = if missing.is_empty() {
+            format!("Opened {}", path.display())
+        } else {
+            format!("Opened {} - beads not found: {}", path.display(), missing.join(", "))
+        };
+    }
+
+    fn save_wire_as(&mut self) {
+        let dir = self.bookmarks_dir(true);
+        let name = match self.wire.mode {
+            WireMode::Chain => "WireChain.txt",
+            WireMode::Earrings => "WireEarrings.txt",
+        };
+        let Some(path) = platform::save_file(name, Filter("Wire design", &["txt"]), dir.as_deref()) else {
+            return;
+        };
+        self.status = match platform::write(&path, self.wire.to_text(&self.catalog)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Could not save {}: {e}", path.display()),
+        };
+    }
+
+    fn wire_view(&self) -> WireView {
+        if self.wire_hanging {
+            WireView::Hanging(self.wire_spread)
+        } else {
+            WireView::Straight
+        }
+    }
+
+    /// The wire design drawn into a picture `width` pixels wide.
+    fn wire_picture(&mut self, ctx: &egui::Context, dr: &WireDrawing, width: u32) -> Option<Rgba> {
+        let b = dr.bounds()?;
+        let margin = width as f64 / 60.0;
+        let height = (((b.3 - b.1) / (b.2 - b.0)) * (width as f64 - 2.0 * margin) + 2.0 * margin)
+            .ceil()
+            .max(1.0) as u32;
+        let parts = parts!(self);
+        for p in &dr.pieces {
+            if let Some(file) = parts.info(p.piece).and_then(|i| i.path) {
+                self.images.get(ctx, file); // make sure pixels are loaded
+            }
+        }
+        let fit = Fit::for_box(b, width as f64, height as f64, margin)?;
+        let [r, g, bl] = self.settings.background.rgb();
+        let mut canvas = Rgba::filled(width, height, [r, g, bl, 255]);
+        wire::draw_strokes(&mut canvas, &dr.back, fit);
+        let images = &self.images;
+        render::compose_with_fit(&mut canvas, &dr.pieces, fit, |piece| {
+            parts
+                .info(piece)
+                .and_then(|i| i.path)
+                .and_then(|file| images.pixels(file))
+        });
+        wire::draw_strokes(&mut canvas, &dr.front, fit);
+        Some(canvas)
+    }
+
+    fn wire_save_image(&mut self, ctx: &egui::Context, dr: &WireDrawing) {
+        let start = (!self.settings.images_folder.is_empty()).then(|| PathBuf::from(&self.settings.images_folder));
+        let Some(path) = platform::save_file("WireDesign.png", Filter("PNG image", &["png"]), start.as_deref()) else {
+            return;
+        };
+        let Some(canvas) = self.wire_picture(ctx, dr, 2400) else {
+            self.status = "Add beads to a link first.".into();
+            return;
+        };
+        self.status = match encode_png(&canvas).and_then(|png| platform::write(&path, png)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Could not save image: {e}"),
+        };
+    }
+
+    fn wire_print(&mut self, ctx: &egui::Context, dr: &WireDrawing, lines: Vec<String>) {
+        let start = (!self.settings.images_folder.is_empty()).then(|| PathBuf::from(&self.settings.images_folder));
+        let name = match self.wire.mode {
+            WireMode::Chain => "Wire chain",
+            WireMode::Earrings => "Wire earrings",
+        };
+        let Some(path) = platform::save_file(
+            &format!("{name}.pdf"),
+            Filter("PDF document", &["pdf"]),
+            start.as_deref(),
+        ) else {
+            return;
+        };
+        let Some(canvas) = self.wire_picture(ctx, dr, 1800) else {
+            self.status = "Add beads to a link first.".into();
+            return;
+        };
+        let rgb: Vec<u8> = canvas.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let mut jpeg = Vec::new();
+        if let Err(e) = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode(
+            &rgb,
+            canvas.width,
+            canvas.height,
+            image::ExtendedColorType::Rgb8,
+        ) {
+            self.status = format!("Could not make the picture: {e}");
+            return;
+        }
+        let date = chrono::Local::now().format("%d %b %Y").to_string();
+        let subtitle = format!(
+            "Wire Links  -  {} ga {} {}, {} loops  -  {date}",
+            self.wire.gauge,
+            self.wire.temper.label(),
+            self.wire.metal.label().to_lowercase(),
+            self.wire.loop_style.label()
+        );
+        let pdf = beads_core::pdf::design_sheet(name, &subtitle, &jpeg, canvas.width, canvas.height, &lines);
+        match platform::write(&path, pdf) {
+            Ok(()) if platform::IS_WEB => self.status = format!("Downloaded {name}.pdf - open it to print."),
+            Ok(()) => {
+                self.status = format!("Saved {} - opening it to print", path.display());
+                if let Err(e) = platform::open_with_system(&path) {
+                    self.status = format!("Saved {} (couldn't open it: {e})", path.display());
+                }
+            }
+            Err(e) => self.status = format!("Could not save {}: {e}", path.display()),
+        }
+    }
+
+    /// Wire Links: beads on wire with simple or wrapped loops, as a chain
+    /// (bracelet or necklace) or a pair of earrings.
+    fn wire_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let before = self.wire.clone();
+        // Name for the undo History when a button says what it did.
+        let mut wire_label: Option<String> = None;
+        let mut export: Option<bool> = None; // Some(false) = Save Image, Some(true) = PDF
+        let mut copy_text = false;
+
+        // Row 1: what is being made, its length, and the view.
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut self.wire.mode, WireMode::Chain, "Bracelet / Necklace");
+            ui.radio_value(&mut self.wire.mode, WireMode::Earrings, "Earrings (pair)");
+            ui.separator();
+            match self.wire.mode {
+                WireMode::Chain => {
+                    ui.label("Length:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.wire.target_length_inches)
+                            .range(1.0..=40.0)
+                            .speed(0.05)
+                            .fixed_decimals(2)
+                            .suffix(" in"),
+                    );
+                    ui.menu_button("▾", |ui| {
+                        for (name, inches) in LENGTH_PRESETS {
+                            if ui.button(format!("{name} ({inches} in)")).clicked() {
+                                self.wire.target_length_inches = inches;
+                                self.wire.length_adjust = 0;
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    if ui.add(colour_button("− Link", PATTERN_BLUE)).clicked() {
+                        self.wire.length_adjust -= 1;
+                    }
+                    ui.label(format!("{:+}", self.wire.length_adjust));
+                    if ui.add(colour_button("+ Link", PATTERN_BLUE)).clicked() {
+                        self.wire.length_adjust += 1;
+                    }
+                    ui.separator();
+                    let clasp_name = self
+                        .design
+                        .clasp
+                        .and_then(|c| self.clasps.get(c))
+                        .map_or("none chosen".to_string(), |c| c.name.clone());
+                    let _ = ui
+                        .checkbox(&mut self.wire.use_clasp, "Clasp:")
+                        .on_hover_text("Choose the clasp on the Options tab");
+                    ui.label(clasp_name);
+                    ui.separator();
+                    ui.radio_value(&mut self.wire_hanging, false, "Straight");
+                    ui.radio_value(&mut self.wire_hanging, true, "Hanging");
+                    if self.wire_hanging {
+                        ui.add(
+                            egui::Slider::new(&mut self.wire_spread, 0.2..=0.95)
+                                .show_value(false)
+                                .text("ends apart"),
+                        );
+                    }
+                }
+                WireMode::Earrings => {
+                    let _ = ui
+                        .checkbox(&mut self.wire.headpin, "Bottom link on a head pin")
+                        .on_hover_text("The last link has one loop, at the top, and a head pin at the bottom");
+                }
+            }
+        });
+
+        // Row 2: the wire and how the links are joined.
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Wire:");
+            egui::ComboBox::from_id_salt("wire_metal")
+                .selected_text(self.wire.metal.label())
+                .show_ui(ui, |ui| {
+                    for m in Metal::ALL {
+                        ui.selectable_value(&mut self.wire.metal, m, m.label());
+                    }
+                });
+            gauge_box(ui, "wire_gauge", &mut self.wire.gauge);
+            egui::ComboBox::from_id_salt("wire_temper")
+                .selected_text(self.wire.temper.label())
+                .show_ui(ui, |ui| {
+                    for t in Temper::ALL {
+                        ui.selectable_value(&mut self.wire.temper, t, t.label());
+                    }
+                });
+            ui.separator();
+            ui.label("Loops:");
+            ui.radio_value(&mut self.wire.loop_style, LoopStyle::Wrapped, "Wrapped");
+            ui.radio_value(&mut self.wire.loop_style, LoopStyle::Simple, "Simple");
+            ui.add(
+                egui::DragValue::new(&mut self.wire.loop_mm)
+                    .range(1.0..=15.0)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" mm"),
+            )
+            .on_hover_text("Inside diameter of each loop");
+            if self.wire.loop_style == LoopStyle::Wrapped {
+                ui.add(egui::DragValue::new(&mut self.wire.wraps).range(1..=8).suffix(" wraps"));
+                ui.add(
+                    egui::DragValue::new(&mut self.wire.grip_mm)
+                        .range(0.0..=60.0)
+                        .speed(0.5)
+                        .fixed_decimals(0)
+                        .prefix("+")
+                        .suffix(" mm to hold"),
+                )
+                .on_hover_text("Extra wire per wrapped loop to hold while wrapping (trimmed off afterwards)");
+            }
+            ui.separator();
+            ui.label("Join:");
+            ui.radio_value(&mut self.wire.connector, Connector::Direct, "Loop to loop");
+            ui.radio_value(&mut self.wire.connector, Connector::JumpRing, "Jump rings");
+            if self.wire.connector == Connector::JumpRing {
+                ui.add(
+                    egui::DragValue::new(&mut self.wire.ring_mm)
+                        .range(1.0..=20.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm"),
+                )
+                .on_hover_text("Inside diameter of the jump rings");
+                gauge_box(ui, "ring_gauge", &mut self.wire.ring_gauge);
+            }
+        });
+
+        // Row 3: automatic patterns, files and output.
+        let mut auto = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(colour_button("Automatic Pattern", AUTO_GOLD))
+                .on_hover_text(
+                    "Make a starting link pattern from the beads in the chosen bead folder, \
+                     in the chosen colours. Press again for another one.",
+                )
+                .clicked()
+            {
+                auto = true;
+            }
+            let current = ColourScheme::from_key(&self.settings.auto_colours).unwrap_or_default();
+            egui::ComboBox::from_id_salt("wire_colour_scheme")
+                .selected_text(current.label())
+                .show_ui(ui, |ui| {
+                    for scheme in ColourScheme::ALL {
+                        if ui.selectable_label(current == scheme, scheme.label()).clicked() {
+                            self.settings.auto_colours = scheme.key().to_string();
+                            self.save_settings();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("How automatic patterns pick bead colours (shared with the Main tab)");
+            ui.separator();
+            if ui.add(colour_button("Open Wire Design…", FILE_TAN)).clicked() {
+                let dir = self.bookmarks_dir(false);
+                if let Some(path) =
+                    platform::pick_file(&ctx, Pick::WireDesign, Filter("Wire design", &["txt"]), dir.as_deref())
+                {
+                    self.open_wire(&path);
+                    wire_label = Some("Wire: opened a design".into());
+                }
+            }
+            if ui.add(colour_button("Save Wire Design As…", FILE_TAN)).clicked() {
+                self.save_wire_as();
+            }
+            if ui.add(colour_button("Save Image", FILE_TAN)).clicked() {
+                export = Some(false);
+            }
+            if ui.add(colour_button("Print / PDF", FILE_TAN)).clicked() {
+                export = Some(true);
+            }
+            if ui.button("Copy List to Clipboard").clicked() {
+                copy_text = true;
+            }
+            if ui
+                .button("New")
+                .on_hover_text("Clear the links (wire settings are kept)")
+                .clicked()
+            {
+                self.wire.links.clear();
+                self.wire.length_adjust = 0;
+                self.wire_selected = 0;
+                wire_label = Some("Wire: new (links cleared)".into());
+            }
+        });
+        if auto {
+            self.wire_auto();
+            wire_label = Some("Wire: automatic pattern".into());
+        }
+        ui.separator();
+
+        // What it takes to make it, and the drawing.
+        let report = self.wire.report(&parts!(self), self.design.clasp);
+        let dr = self.wire.layout(&parts!(self), self.design.clasp, self.wire_view());
+        let mut text = report.text();
+        let mut pdf_lines = report.summary.clone();
+        if !report.items.is_empty() {
+            pdf_lines.push(String::new());
+            pdf_lines.extend(report.items.iter().map(|(c, n)| format!("{c:>3}  {n}")));
+            pdf_lines.push(String::new());
+            pdf_lines.extend(report.cut_list.iter().cloned());
+        }
+        if !report.items.is_empty() && !self.inventory.is_empty() {
+            let costs = self.inventory.cost(&report.items);
+            let cur = &self.settings.currency;
+            let total: f64 = costs.iter().map(|l| l.cost()).sum();
+            text += &format!("\nCost: {cur}{total:.2}\n");
+            pdf_lines.push(format!("Cost: {cur}{total:.2}"));
+            for l in costs.iter().filter(|l| l.to_buy > 0) {
+                text += &format!("  Buy {} x {}\n", l.to_buy, inventory::base_name(&l.name));
+                pdf_lines.push(format!("Buy {} x {}", l.to_buy, inventory::base_name(&l.name)));
+            }
+        }
+        if copy_text {
+            ctx.copy_text(text.clone());
+            self.status = "Wire Links list copied.".into();
+        }
+
+        let mut ops = Vec::new();
+        let full = ui.available_size();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(380.0);
+                ui.set_max_height(full.y);
+                egui::ScrollArea::vertical()
+                    .id_salt("wire_left")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.wire_links_list(ui, &mut ops);
+                        ui.separator();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut text.as_str())
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+            });
+            ui.separator();
+            let size = ui.available_size();
+            paint_wire(
+                ui,
+                size,
+                &mut self.images,
+                &parts!(self),
+                &dr,
+                self.settings.show_grid,
+                self.settings.background,
+            );
+        });
+        for op in ops {
+            if matches!(op, WireOp::MoveBead(..)) {
+                wire_label = Some("Wire: bead moved".into());
+            }
+            self.wire_link_op(op);
+        }
+
+        match export {
+            Some(false) => self.wire_save_image(&ctx, &dr),
+            Some(true) => self.wire_print(&ctx, &dr, pdf_lines),
+            None => {}
+        }
+        if self.wire != before {
+            self.wire_unsaved = true;
+            // One undo step per change; a drag (e.g. the length) is one step.
+            let label = wire_label.unwrap_or_else(|| self.wire.describe_change(&before));
+            let dragging = ctx.dragged_id().is_some();
+            self.push_wire_undo(before, label, dragging);
+        } else if !ctx.input(|i| i.pointer.any_down()) && self.tab == Tab::Wire {
+            // A finished drag: the next drag of the same control is a new step.
+            if self.merge_label.as_deref().is_some_and(|l| l.starts_with("Wire:")) {
+                self.merge_label = None;
+            }
+        }
+        // Written once a drag or click has finished, not on every frame of it.
+        if self.wire_unsaved && !ctx.input(|i| i.pointer.any_down()) {
+            self.save_wire_autosave();
+        }
+    }
+
+    /// The link pattern: one row per link with its beads and buttons.
+    fn wire_links_list(&mut self, ui: &mut egui::Ui, ops: &mut Vec<WireOp>) {
+        egui::CollapsingHeader::new(RichText::new("How Wire Links works").strong())
+            .id_salt("wire_help")
+            .default_open(self.wire.links.is_empty())
+            .show(ui, |ui| {
+                ui.label(
+                    "• A link is one piece of wire with a loop at each end and beads between the loops.\n\
+                     • Several beads on one link sit touching on the same wire: press + Bead more than once.\n\
+                     • Links are joined loop through loop (or with jump rings), in order A, B, C…, and the \
+                     pattern repeats to the length you set.\n\
+                     • New to this style? Press Automatic Pattern to see a starting design, then change it.",
+                );
+            });
+        ui.add_space(4.0);
+        ui.label(RichText::new("Link pattern").strong());
+        // Which bead + Bead will add.
+        match self.list_selection.and_then(|b| self.catalog.get(b)) {
+            Some(info) => {
+                ui.label(format!("+ Bead adds: {}", info.name));
+            }
+            None => {
+                ui.label(
+                    RichText::new("Pick a bead in the list on the left first, then press + Bead on a link.")
+                        .color(Color32::from_rgb(190, 60, 30)),
+                );
+            }
+        }
+        ui.label(RichText::new("Click a bead on a link to take it off.").small());
+        let n = self.wire.links.len();
+        // Dragging a bead: where each bead and each link box is, which bead is
+        // being dragged (link, position, picture), and which one was let go.
+        let mut bead_rects: Vec<(usize, usize, Rect)> = Vec::new();
+        let mut link_rects: Vec<(usize, Rect)> = Vec::new();
+        let mut dragging: Option<(usize, usize, Option<(egui::TextureId, u32, u32)>)> = None;
+        let mut dropped: Option<(usize, usize)> = None;
+        for i in 0..n {
+            let selected = self.wire_selected == i;
+            let fill = if selected {
+                SELECTED_GOLD.gamma_multiply(0.35)
+            } else {
+                Color32::TRANSPARENT
+            };
+            let frame = egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(selected, RichText::new(format!("Link {}", link_letter(i))).strong())
+                        .clicked()
+                    {
+                        ops.push(WireOp::Select(i));
+                    }
+                    if ui.add(colour_button("+ Bead", PATTERN_BLUE)).clicked() {
+                        ops.push(WireOp::AddBead(i));
+                    }
+                    if ui.small_button("Up").on_hover_text("Move this link up").clicked() {
+                        ops.push(WireOp::Move(i, true));
+                    }
+                    if ui.small_button("Down").on_hover_text("Move this link down").clicked() {
+                        ops.push(WireOp::Move(i, false));
+                    }
+                    if ui.small_button("Copy").on_hover_text("Duplicate this link").clicked() {
+                        ops.push(WireOp::Duplicate(i));
+                    }
+                    if ui.small_button("Delete").on_hover_text("Delete this link").clicked() {
+                        ops.push(WireOp::Delete(i));
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let beads = self.wire.links[i].beads.clone();
+                    if beads.is_empty() {
+                        ui.label(RichText::new("(no beads yet - this link is skipped)").italics());
+                    }
+                    for (k, b) in beads.into_iter().enumerate() {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click_and_drag());
+                        bead_rects.push((i, k, rect));
+                        ui.painter().rect_filled(rect, 3.0, Color32::WHITE);
+                        let Some(info) = self.catalog.get(b) else { continue };
+                        let mut picture = None;
+                        if let Some(img) = info.image_path.as_deref().and_then(|p| self.images.get(ui.ctx(), p)) {
+                            picture = Some((img.texture.id(), info.width_px, info.height_px));
+                            if !resp.dragged() {
+                                paint_thumb(
+                                    ui.painter(),
+                                    img.texture.id(),
+                                    info.width_px,
+                                    info.height_px,
+                                    rect,
+                                    false,
+                                );
+                            }
+                        }
+                        if resp.dragged() {
+                            dragging = Some((i, k, picture));
+                        }
+                        if resp.drag_stopped() {
+                            dropped = Some((i, k));
+                        }
+                        if resp
+                            .on_hover_text(format!(
+                                "{}\nDrag to move it (also to another link); click to take it off",
+                                info.name
+                            ))
+                            .clicked()
+                        {
+                            ops.push(WireOp::RemoveBead(i, k));
+                        }
+                    }
+                });
+            });
+            link_rects.push((i, frame.response.rect));
+        }
+
+        // Where a bead let go at `p` goes: before or after the bead under the
+        // pointer, or at the end of the link box it's over.
+        let target = |p: Pos2| -> Option<(usize, usize, f32, Rect)> {
+            if let Some(&(i, k, r)) = bead_rects.iter().find(|(_, _, r)| r.expand(3.0).contains(p)) {
+                return Some(if p.x > r.center().x {
+                    (i, k + 1, r.right() + 2.0, r)
+                } else {
+                    (i, k, r.left() - 2.0, r)
+                });
+            }
+            let &(i, frame) = link_rects.iter().find(|(_, r)| r.contains(p))?;
+            let last = bead_rects.iter().filter(|b| b.0 == i).last().map(|b| b.2);
+            let count = bead_rects.iter().filter(|b| b.0 == i).count();
+            Some(match last {
+                Some(r) => (i, count, r.right() + 2.0, r),
+                None => (i, 0, frame.left() + 8.0, frame.shrink(8.0)),
+            })
+        };
+        let pointer = ui.ctx().pointer_latest_pos();
+        if let Some((_, _, picture)) = dragging {
+            if let Some((_, _, x, r)) = pointer.and_then(target) {
+                ui.painter().line_segment(
+                    [Pos2::new(x, r.top()), Pos2::new(x, r.bottom())],
+                    Stroke::new(3.0_f32, Color32::from_rgb(200, 120, 0)),
+                );
+            }
+            if let (Some(p), Some((tex, w, h))) = (pointer, picture) {
+                let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("wire_bead_drag"));
+                paint_thumb(
+                    &ui.ctx().layer_painter(layer),
+                    tex,
+                    w,
+                    h,
+                    Rect::from_center_size(p, Vec2::splat(34.0)),
+                    false,
+                );
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if let (Some((fi, fk)), Some((ti, tk, _, _))) = (dropped, pointer.and_then(target)) {
+            ops.push(WireOp::MoveBead(fi, fk, ti, tk));
+        }
+        if n < MAX_LINKS && ui.add(colour_button("Add Link", AUTO_GOLD)).clicked() {
+            ops.push(WireOp::AddLink);
+        }
+    }
+
     fn shortcuts(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if ctx.wants_keyboard_input() {
             return; // typing in the Find box
@@ -4543,6 +5383,7 @@ impl eframe::App for BeadApp {
                     self.maker_texture_list = None;
                     self.maker_load_photo(path);
                 }
+                Pick::WireDesign => self.open_wire(&path),
             }
         }
         self.frame_start = self.design.clone();
@@ -4569,13 +5410,15 @@ impl eframe::App for BeadApp {
             ui.label(&self.status);
         });
 
-        if self.tab == Tab::Main {
+        if matches!(self.tab, Tab::Main | Tab::Wire) {
             egui::SidePanel::left("beads")
                 .resizable(true)
                 .default_width(240.0)
                 .show(ctx, |ui| {
                     self.bead_list_panel(ui, &mut actions);
                 });
+        }
+        if self.tab == Tab::Main {
             // On a narrow screen the material list stays on its own tab, to leave room for the design.
             let wide = ctx.screen_rect().width() >= NARROW_SCREEN;
             egui::SidePanel::right("materials")
@@ -4636,6 +5479,7 @@ impl eframe::App for BeadApp {
             Tab::EditPatterns => self.edit_patterns_tab(ui, &mut actions),
             Tab::Arc => self.arc_tab(ui, &mut actions),
             Tab::BeadMaker => self.bead_maker_tab(ui, &mut actions),
+            Tab::Wire => self.wire_tab(ui),
         };
         // Very small screens (phones): scroll around the page instead of squeezing it.
         let screen = ctx.screen_rect().size();
@@ -5048,5 +5892,86 @@ fn paint_pieces(
         );
         mesh.rotate(egui::emath::Rot2::from_angle((p.angle_deg as f32).to_radians()), centre);
         painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
+/// A change to the Wire Links link list.
+#[derive(Clone, Copy)]
+enum WireOp {
+    Select(usize),
+    AddLink,
+    AddBead(usize),
+    RemoveBead(usize, usize),
+    /// Drag a bead: (from link, from position, to link, to position).
+    MoveBead(usize, usize, usize, usize),
+    Move(usize, bool),
+    Duplicate(usize),
+    Delete(usize),
+}
+
+/// A wire gauge drop-down ("20 ga (0.81 mm)").
+fn gauge_box(ui: &mut egui::Ui, id: &str, gauge: &mut u32) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(format!("{} ga ({:.2} mm)", gauge, gauge_mm(*gauge)))
+        .show_ui(ui, |ui| {
+            for g in GAUGE_CHOICES {
+                ui.selectable_value(gauge, g, format!("{g} ga ({:.2} mm)", gauge_mm(g)));
+            }
+        });
+}
+
+/// Draws a Wire Links design into an area of `size`.
+fn paint_wire(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    images: &mut Images,
+    parts: &Parts,
+    dr: &WireDrawing,
+    show_grid: bool,
+    background: Background,
+) {
+    let ctx = ui.ctx().clone();
+    let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+    let area = resp.rect;
+    paint_background(&painter, area, show_grid, background);
+    let fit = dr
+        .bounds()
+        .and_then(|b| Fit::for_box(b, area.width() as f64, area.height() as f64, 12.0));
+    let Some(fit) = fit else {
+        painter.text(
+            area.left_top() + Vec2::splat(10.0),
+            egui::Align2::LEFT_TOP,
+            "Press Add Link, pick a bead in the list on the left, then + Bead.",
+            egui::FontId::proportional(14.0),
+            Color32::GRAY,
+        );
+        return;
+    };
+    paint_strokes(&painter, area, &dr.back, fit);
+    paint_pieces(&painter, area, images, parts, &dr.pieces, fit, &ctx);
+    paint_strokes(&painter, area, &dr.front, fit);
+}
+
+/// Wire strokes (300-dpi pixel polylines) scaled by `fit` into `area`.
+fn paint_strokes(painter: &egui::Painter, area: Rect, strokes: &[WireStroke], fit: Fit) {
+    for st in strokes {
+        let width = (st.width * fit.scale) as f32;
+        if width < 0.3 || st.points.len() < 2 {
+            continue; // too thin to see (e.g. highlights when zoomed far out)
+        }
+        let pts: Vec<Pos2> = st
+            .points
+            .iter()
+            .map(|&(x, y)| {
+                let (x, y) = fit.apply(x, y);
+                area.min + Vec2::new(x as f32, y as f32)
+            })
+            .collect();
+        let stroke = Stroke::new(width.max(0.6), Color32::from_rgb(st.rgb[0], st.rgb[1], st.rgb[2]));
+        if st.closed {
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        } else {
+            painter.add(egui::Shape::line(pts, stroke));
+        }
     }
 }

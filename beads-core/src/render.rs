@@ -114,15 +114,21 @@ impl Rgba {
 
 /// Draws the placed pieces onto `canvas`, fitting them to its size.
 /// `image_of(piece)` supplies each piece's picture.
-pub fn compose<'a>(
-    canvas: &mut Rgba,
-    placed: &[Placed],
-    margin: f64,
-    mut image_of: impl FnMut(Piece) -> Option<&'a Rgba>,
-) {
+pub fn compose<'a>(canvas: &mut Rgba, placed: &[Placed], margin: f64, image_of: impl FnMut(Piece) -> Option<&'a Rgba>) {
     let Some(fit) = Fit::compute(placed, canvas.width as f64, canvas.height as f64, margin) else {
         return;
     };
+    compose_with_fit(canvas, placed, fit, image_of);
+}
+
+/// Like `compose`, with the fit given (for drawings that also hold things
+/// other than pieces, such as the wire of a Wire Links design).
+pub fn compose_with_fit<'a>(
+    canvas: &mut Rgba,
+    placed: &[Placed],
+    fit: Fit,
+    mut image_of: impl FnMut(Piece) -> Option<&'a Rgba>,
+) {
     for p in placed {
         let Some(img) = image_of(p.piece) else { continue };
         let (cx, cy) = fit.apply(p.cx, p.cy);
@@ -176,7 +182,12 @@ mod tests {
             adjust: BeadAdjust::default(),
         });
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &none, clasps: &[], pendants: &none };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &[],
+            pendants: &none,
+        };
         let red = Rgba::filled(10, 10, [255, 0, 0, 255]);
         let placed = layout_circular(&[0; 20], &Design::default(), &parts);
 

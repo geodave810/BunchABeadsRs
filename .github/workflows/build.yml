@@ -62,6 +62,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/BunchABeads.exe, README.md, LICENSE dist/
+          # The manual and the one-page flowchart for users.
+          Copy-Item docs/Bunch-a-Beads-Manual.pdf, docs/flowchart-user.png dist/
           # The sample beads, clasps, crimps, pendants and designs.
           Copy-Item -Recurse beads-app/web-samples dist/BAB_library
           Compress-Archive -Path dist/* -DestinationPath BunchABeads-windows.zip
@@ -71,6 +73,8 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/BunchABeads README.md LICENSE dist/
+          # The manual and the one-page flowchart for users.
+          cp docs/Bunch-a-Beads-Manual.pdf docs/flowchart-user.png dist/
           # The sample beads, clasps, crimps, pendants and designs.
           cp -R beads-app/web-samples dist/BAB_library
           tar -czf BunchABeads-${{ matrix.name }}.tar.gz -C dist .

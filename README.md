@@ -15,7 +15,7 @@ Ready-to-run downloads for Windows, Linux and macOS are on the [**Releases**](..
 
 **Try it without installing:** the web version runs in a browser at [zewind.com/bab.htm](https://www.zewind.com/bab.htm).
 
-**Manual:** [Bunch-a-Beads User Manual (PDF)](docs/Bunch-a-Beads-Manual.pdf) explains every tab.
+**Manual:** [Bunch-a-Beads User Manual (PDF)](docs/Bunch-a-Beads-Manual.pdf) explains every tab. It's also in every download, with the one-page flowchart below.
 
 ## Features
 - Design from photos of your own beads, or beads drawn by the built-in **Bead Maker** (round, faceted, rondelle, tube, chip and more, in glass, stone, pearl, metal or wood, or wrapped with a stone photo).
@@ -24,11 +24,12 @@ Ready-to-run downloads for Windows, Linux and macOS are on the [**Releases**](..
 - Clasps, 0 to 2 crimp beads per end, and pendants: hanging from a bail, or strung through a side-drilled hole between the beads.
 - See the design as a circle, a straight strand (with zoom), or hanging between two hands.
 - Material list with length and wire to cut, an inventory with prices and a shopping list, and a one-page PDF design sheet.
+- **Wire Links:** wire-wrapped bead links (rosary-style chain) and earrings, with wire lengths, a cut list and step-by-step instructions.
 - Opens bookmarks and settings from the 2013 program.
 - Runs on Windows, Linux and macOS, and in a web browser.
 
-### How you design a necklace
-![How you design a necklace in Bunch-a-Beads](docs/flowchart-user.svg)
+### How you design a necklace or wire piece
+![How you design a necklace or wire piece in Bunch-a-Beads](docs/flowchart-user.svg)
 
 ## Building it yourself
 
@@ -50,6 +51,7 @@ BunchABeadsRs/
 │           manual.rs    manual edit designs (Edit Patterns tab)
 │           render.rs    fit-to-screen maths and the "Save Image" renderer
 │           settings.rs  BunchABeads.ini reading/writing, plus import of the 2013 BaBPro.ini
+│           wire.rs      Wire Links: wrapped/simple-loop bead links, wire maths, drawing, files
 │           beadmaker.rs the Bead Maker: draws bead pictures (shapes, materials, lighting)
 │           memfs.rs     the web version's in-memory file store
 │           rng.rs       small random number generator
@@ -130,6 +132,7 @@ The app code was written for **eframe 0.31** but couldn't be compiled where it w
 - **Beads:** the Beads folder and its sub-folders are scanned. Use the **Folder** drop-down to show one sub-folder (like 2013's "current bead folder") and the **Find** box to search by name.
 - **Main tab** is laid out like the 2013 version. It shows all **five patterns**: choose one with its radio button or by clicking its preview. That pattern is the one you edit, the one Automatic Pattern fills, and the one the 1-pattern modes draw. The 2-pattern mode always uses Pattern 1 for the sides and Pattern 2 for the bottom. Saved designs remember which pattern was selected, and so do 2013 bookmarks.
   - 12 slots with Select and Remove buttons, and the Pattern 1/2 previews
+  - **Double-click** a bead in the bead list (or its preview) to put it in the next empty slot
   - **Drag** a bead in the pattern to move it to another place (the others close up or make room)
   - **Ctrl+click** beads to select them (or use Select/Deselect mode), then **< Left** / **Right >** shifts them; with nothing selected the whole pattern moves round by one bead
   - Reorder and Swap
@@ -184,7 +187,17 @@ The app code was written for **eframe 0.31** but couldn't be compiled where it w
 - **Print / PDF design sheet (File menu, Ctrl+P):** a one-page PDF with the design name, the picture and the full material list in one or two columns. It opens in your PDF viewer to print or email. Circular Design, Linear Design and Arc Design each print their own view.
 - **Length presets:** the **▾** next to Length offers bracelet (6.5-7.5 in), anklet (9 in), choker (16 in), princess (18 in), matinee (22 in), opera (30 in) and rope (36 in). The material list shows how much **beading wire to cut**: the finished length plus 4 in for crimping.
 - **Bead Maker tab:** draws natural-looking beads (round, oval, faceted round, faceted oval, bicone, rondelle, faceted rondelle, barrel, heishi, tube, cube, tumbled chip) in glass, mottled, banded, veined and speckled stone, lava, wood, pearl or metal, at the same 300 dpi scale as the photos. Pick a starting colour, shape, size and colours, press **New Pattern** for a different stone pattern, then **Save to Beads Folder** (saved under `Beads\Generated\...`, never overwriting). The **Photo texture** material wraps any stone picture round the bead (for example a free CC0 texture from ambientCG or Poly Haven). Pictures don't need to be seamless. Put them in a **Textures** folder (set on the Bead & Clasp Folders tab, or found automatically in the Main Folder) and they are listed in the Bead Maker; **Picture covers** sets how big the pattern looks. **Generate Sample Library** makes 450 beads in one go, so new users have beads to try without any photos.
-- **Save Image** buttons on the Circular, Linear, Arc and Bookmarks tabs. **Help > About**.
+- **Wire Links tab:** beads on wire joined by loops instead of strung on beading wire.
+  - **Bracelet / Necklace** repeats a *link pattern* (up to 8 links, A-H) to the length you set, with the clasp chosen on the Options tab. **− Link / + Link** fine-tune it. **Earrings (pair)** hangs the links once from a French ear wire, optionally with the bottom link on a head pin.
+  - **Automatic Pattern** makes a starting design from 2-3 beads in the chosen bead folder and colour scheme: bigger beads become focal beads with smaller accents either side (beads over 16 mm and pendants are left out). Press it again for another.
+  - Each link is up to 8 beads on one piece of wire with a loop at each end. Pick a bead in the list on the left, then **+ Bead** on a link (press it again to put more beads on the same wire), or simply **double-click** the bead in the list or its preview. **Drag** a bead on a link to move it, also onto another link; click it to take it off. Links left empty are tidied away automatically. **How Wire Links works** at the top of the list explains it in four lines. **Up**, **Down**, **Copy** and **Delete** rearrange the links.
+  - Wire: metal (copper, brass, bronze, sterling, Argentium, fine silver, gold-filled, rose gold-filled, silver-plated, stainless), gauge 14-28 AWG and temper. Loops: **Wrapped** (wraps and extra wire to hold while wrapping) or **Simple**, with the loop size. Join: **Loop to loop** or **Jump rings** (size and gauge).
+  - The drawing shows the real wire: loops, wraps, jump rings and the ear wire, with joined loops turned at right angles as they are in real chain. Chains can be shown **Straight** or **Hanging**.
+  - The list beside it gives the finished length (or earring drop), the wire to buy, a **cut list** per link, jump rings, head pins (the smallest standard length that's long enough), ear wires and step-by-step instructions, with costs when the Inventory has prices. Wire supplies appear on the Inventory tab (wire is counted in inches).
+  - **Undo / Redo** (Ctrl+Z / Ctrl+Y) and **Edit > History** cover Wire Links changes too, named like "Wire: bead added to Link B". One undo list is shared by both kinds of design, so steps undo in the order you made them, whichever tab you're on.
+  - The design is kept in `WireDesign.txt` next to the settings file between runs; **Save Wire Design As…** / **Open Wire Design…** keep named designs (plain text, beads by name). **Save Image** and **Print / PDF** work as on the other tabs.
+  - Wire maths: a loop uses π × (loop size + wire) of wire; each wrap uses π × 2 wires; two hooked loops overlap by two wire thicknesses.
+- **Save Image** buttons on the Circular, Linear, Arc, Bookmarks and Wire Links tabs. **Help > About**.
 - **Bead colours, worked out automatically:** when the Beads folder loads, each photo is analysed in the background (a spinner shows while it runs). It ignores shiny highlights and shadow edges, so a red bead counts as red even with a white glint on it.
   - Every bead in the list gets a colour swatch.
   - A **Colour** filter shows just reds, blues, neutrals and so on.
@@ -330,6 +343,17 @@ Everything needed is already in the project:
 - **Windows:** the program isn't signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info > Run anyway**.
 - **macOS:** the download is for Apple Silicon Macs (M1 and newer). The program isn't signed by Apple, so the first time, right-click it and choose **Open**, or allow it under **System Settings > Privacy & Security**.
 - **Linux:** built on Ubuntu; it runs on recent Ubuntu, Mint, Debian and similar. Make it runnable with `chmod +x BunchABeads` if needed.
+
+## Support This Project ☕
+
+This project is released as open source and free to use.
+
+If you find it useful and would like to support continued development,
+documentation, and future improvements, you can:
+
+☕ **Buy me a coffee:** <https://buymeacoffee.com/geodave>
+
+Support is entirely optional, but always appreciated.
 
 ## License
 MIT, see `LICENSE`. Copyright (c) 2013-2026 David Bunch.

@@ -15,6 +15,8 @@ pub use imp::*;
 pub enum Pick {
     Design,
     Texture,
+    /// A Wire Links design (Wire Links tab).
+    WireDesign,
 }
 
 /// Lets core code (bead folder scanning) read files the same way as the app.
@@ -472,7 +474,7 @@ mod imp {
             // Textures are kept (they appear in the Bead Maker's list); designs are just opened.
             let dir = match purpose {
                 Pick::Texture => format!("{ROOT}/Textures"),
-                Pick::Design => UPLOADS.to_string(),
+                Pick::Design | Pick::WireDesign => UPLOADS.to_string(),
             };
             let path = Path::new(&dir).join(&name);
             let _ = write(&path, &data);
