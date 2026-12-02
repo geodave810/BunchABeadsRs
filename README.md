@@ -21,13 +21,19 @@ Ready-to-run downloads for Windows, Linux and macOS are on the [**Releases**](..
 - Design from photos of your own beads, or beads drawn by the built-in **Bead Maker** (round, faceted, rondelle, tube, chip and more, in glass, stone, pearl, metal or wood, or wrapped with a stone photo).
 - Up to 5 patterns of 12 beads, repeated to the length you want: linear, mirrored, two-pattern, or a fully manual design. Drag beads to rearrange them; undo anything.
 - Automatic designs, random or symmetrical, in matching, contrasting or other colour schemes, plus a slide show.
-- Clasps, 0 to 2 crimp beads per end, and pendants with an adjustable hang point.
+- Clasps, 0 to 2 crimp beads per end, and pendants: hanging from a bail, or strung through a side-drilled hole between the beads.
 - See the design as a circle, a straight strand (with zoom), or hanging between two hands.
 - Material list with length and wire to cut, an inventory with prices and a shopping list, and a one-page PDF design sheet.
 - Opens bookmarks and settings from the 2013 program.
 - Runs on Windows, Linux and macOS, and in a web browser.
 
+### How you design a necklace
+![How you design a necklace in Bunch-a-Beads](docs/flowchart-user.svg)
+
 ## Building it yourself
+
+![How the code fits together](docs/flowchart-code.svg)
+
 
 ```
 BunchABeadsRs/
@@ -154,6 +160,7 @@ The app code was written for **eframe 0.31** but couldn't be compiled where it w
   - Pick a pendant and it hangs upright from the middle of the necklace: the bottom of the circular view, the centre of the linear view. It doesn't change the length and is listed in the material list.
   - Pendants come from the **Pendants** folder. If none is set, every bead with "Pendant" in its name is listed.
   - **Hangs from** moves the strand (the red line) up or down the pendant, with the design updating live.
+  - **Strung: Through a side-drilled hole** is for pendants with no bail: the wire goes straight through, so the pendant sits in the middle of the strand between the beads and adds to the length. **Room on the strand** sets the gap between the beads either side (marked on the red line); it is saved as the width on line 2 of the `.txt` file, which is 0 for hanging pendants.
   - **Save Hang Point** writes it to the pendant's `.txt` file in the BeadGuide layout, which the 2013 program reads too. Without a file, a pendant hangs from 10% below its top.
   - **Show Pendant** on the Main tab turns it on and off. Saved designs remember the pendant.
 - **Edit Patterns tab (manual edit designs):**
@@ -323,17 +330,6 @@ Everything needed is already in the project:
 - **Windows:** the program isn't signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info > Run anyway**.
 - **macOS:** the download is for Apple Silicon Macs (M1 and newer). The program isn't signed by Apple, so the first time, right-click it and choose **Open**, or allow it under **System Settings > Privacy & Security**.
 - **Linux:** built on Ubuntu; it runs on recent Ubuntu, Mint, Debian and similar. Make it runnable with `chmod +x BunchABeads` if needed.
-
-## Support This Project ☕
-
-This project is released as open source and free to use.
-
-If you find it useful and would like to support continued development,
-documentation, and future improvements, you can:
-
-☕ **Buy me a coffee:** <https://buymeacoffee.com/geodave>
-
-Support is entirely optional, but always appreciated.
 
 ## License
 MIT, see `LICENSE`. Copyright (c) 2013-2026 David Bunch.

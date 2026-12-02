@@ -783,6 +783,16 @@ impl BeadApp {
         }
     }
 
+    /// Strung-through pendants: the room the pendant takes on the strand (0 = hangs from a bail).
+    fn set_pendant_strand_width(&mut self, index: usize, width_px: i32) {
+        let Some(p) = self.pendants.get_mut(index) else { return };
+        p.adjust.string_width_px = width_px.max(0);
+        let (name, adjust) = (p.name.clone(), p.adjust);
+        if let Some(b) = self.catalog.find_by_name(&name).and_then(|i| self.catalog.get_mut(i)) {
+            b.adjust = adjust;
+        }
+    }
+
     /// Writes the pendant's hang point to its BeadGuide .txt file (next to the picture).
     fn save_pendant_adjust(&mut self, index: usize) {
         let Some(p) = self.pendants.get(index) else { return };
@@ -3691,8 +3701,54 @@ impl BeadApp {
                 catalog::px_to_mm(h)
             ));
         });
+        // How the wire goes through it: a bail at the top, or a side-drilled hole.
+        let through = info.adjust.string_width_px > 0;
         ui.horizontal(|ui| {
-            ui.label("Hangs from:");
+            ui.label("Strung:");
+            let mut choice = through;
+            ui.radio_value(&mut choice, false, "From a bail (hangs below the beads)")
+                .on_hover_text("The wire goes through a loop at the top of the pendant");
+            ui.radio_value(
+                &mut choice,
+                true,
+                "Through a side-drilled hole (sits between the beads)",
+            )
+            .on_hover_text("The wire goes straight through the pendant, like a big bead");
+            if choice != through {
+                // A first guess at the room it needs: most of its width.
+                let room = if choice { (w * 0.85).round() as i32 } else { 0 };
+                self.set_pendant_strand_width(index, room);
+                actions.push(Action::OptionsChanged);
+            }
+        });
+        if through {
+            ui.horizontal(|ui| {
+                ui.label("Room on the strand:");
+                let mut mm = catalog::px_to_mm(info.adjust.string_width_px as f64);
+                let max = (catalog::px_to_mm(w) * 1.5).max(5.0);
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut mm)
+                            .range(1.0..=max)
+                            .speed(0.1)
+                            .fixed_decimals(1)
+                            .suffix(" mm"),
+                    )
+                    .on_hover_text("How far apart the beads on either side sit (the marks on the red line)")
+                    .changed()
+                {
+                    self.set_pendant_strand_width(index, catalog::mm_to_px(mm).max(1));
+                    actions.push(Action::OptionsChanged);
+                }
+                ui.label(format!(
+                    "({} px; the pendant is {:.1} mm wide)",
+                    info.adjust.string_width_px,
+                    catalog::px_to_mm(w)
+                ));
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label(if through { "Hole at:" } else { "Hangs from:" });
             let r = ui
                 .add(
                     egui::DragValue::new(&mut hang)
@@ -3700,7 +3756,7 @@ impl BeadApp {
                         .speed(1.0)
                         .suffix(" px from top"),
                 )
-                .on_hover_text("Where the strand passes through the pendant's bail (the red line)");
+                .on_hover_text("Where the strand passes through the pendant's bail or hole (the red line)");
             if r.changed() {
                 self.set_pendant_hang(index, hang);
                 actions.push(Action::OptionsChanged);
@@ -3708,7 +3764,10 @@ impl BeadApp {
             ui.label(format!("({:.1} mm)", catalog::px_to_mm(hang)));
             if ui
                 .add(colour_button("Save Hang Point", FILE_TAN))
-                .on_hover_text("Write it to the pendant's .txt file (BeadGuide layout) so it's remembered")
+                .on_hover_text(
+                    "Write the hang point (and the room on the strand) to the pendant's .txt file \
+                     (BeadGuide layout) so it's remembered",
+                )
                 .clicked()
             {
                 self.save_pendant_adjust(index);
@@ -3748,6 +3807,16 @@ impl BeadApp {
                 [Pos2::new(pic.right(), line_y), Pos2::new(rect.right(), line_y)],
                 Stroke::new(3.0_f32, Color32::from_rgb(200, 40, 40)),
             );
+            // Strung through: marks where the beads on either side end.
+            if through {
+                let half = info.adjust.string_width_px as f32 * s / 2.0;
+                for x in [pic.center().x - half, pic.center().x + half] {
+                    ui.painter().line_segment(
+                        [Pos2::new(x, line_y - 12.0), Pos2::new(x, line_y + 12.0)],
+                        Stroke::new(3.0_f32, Color32::from_rgb(200, 40, 40)),
+                    );
+                }
+            }
             // The whole design, so the effect can be seen straight away.
             let (grid, bg) = (self.settings.show_grid, self.settings.background);
             design_canvas(ui, &mut self.images, &parts!(self), &self.circular, grid, bg);

@@ -8,7 +8,7 @@
 //!
 //! Coordinates are 300-dpi pixels with y pointing down, like the other layouts.
 
-use crate::design::{open_pieces, pendant_piece, placed, Design, Parts, Piece, Placed};
+use crate::design::{hanging_pendant, open_pieces, placed, Design, Parts, Piece, Placed};
 use std::f64::consts::PI;
 
 /// Length of the opened necklace (clasp halves, crimps and beads) in pixels.
@@ -45,7 +45,7 @@ fn place_along(strand: &[usize], d: &Design, parts: &Parts, path: impl Fn(f64) -
             beads_end = s;
         }
     }
-    if let Some(p) = pendant_piece(d, parts) {
+    if let Some(p) = hanging_pendant(d, parts) {
         let middle = beads_start.map_or(s / 2.0, |start| (start + beads_end) / 2.0);
         let (x, y, _) = path(middle);
         out.extend(placed(p, parts, x, y, 0.0));

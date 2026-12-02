@@ -154,7 +154,9 @@ impl<'a> Parts<'a> {
                 path: b.image_path.as_deref(),
                 width: b.width_px as f64,
                 height: b.height_px as f64,
-                strand_width: 0.0, // hangs from the strand; doesn't add length
+                // A width set in its .txt file means it's strung through a side-drilled
+                // hole and takes that room on the strand; 0 means it hangs from a bail.
+                strand_width: b.adjust.string_width_px.max(0) as f64,
                 x_shift: pendant_centre_shift(b.width_px as f64, b.adjust.x_shift_px),
                 y_offset: pendant_drop_px(b.height_px as f64, b.adjust.y_offset_px),
             }),
@@ -278,9 +280,27 @@ fn finishing(d: &Design, parts: &Parts) -> (Option<usize>, Vec<Piece>) {
 }
 
 /// The strand from one end to the other: crimps, beads, crimps (clasp not included).
-fn strand_pieces(strand: &[usize], crimps_each_end: &[Piece]) -> Vec<Piece> {
+/// A strung-through pendant goes in the middle of the beads.
+fn strand_pieces(strand: &[usize], crimps_each_end: &[Piece], middle: Option<Piece>, parts: &Parts) -> Vec<Piece> {
+    let mut beads: Vec<Piece> = strand.iter().map(|&b| Piece::Bead(b)).collect();
+    if let Some(p) = middle {
+        // The gap between two beads closest to half the beads' total width.
+        let widths: Vec<f64> = beads
+            .iter()
+            .map(|&b| parts.info(b).map_or(0.0, |i| i.strand_width))
+            .collect();
+        let half = widths.iter().sum::<f64>() / 2.0;
+        let (mut at, mut best, mut along) = (0, f64::MAX, 0.0);
+        for i in 0..=widths.len() {
+            if (along - half).abs() < best - 1e-9 {
+                (at, best) = (i, (along - half).abs());
+            }
+            along += widths.get(i).copied().unwrap_or(0.0);
+        }
+        beads.insert(at, p);
+    }
     let mut v = crimps_each_end.to_vec();
-    v.extend(strand.iter().map(|&b| Piece::Bead(b)));
+    v.extend(beads);
     v.extend_from_slice(crimps_each_end);
     v
 }
@@ -319,7 +339,8 @@ pub fn wire_length_inches(finished_inches: f64) -> f64 {
 pub fn length_inches(strand: &[usize], d: &Design, parts: &Parts) -> f64 {
     let (clasp, crimps) = finishing(d, parts);
     let clasp_w = clasp.map_or(0.0, |c| parts.clasps[c].width_px());
-    px_to_inches(strand_width(&strand_pieces(strand, &crimps), parts) + clasp_w)
+    let pieces = strand_pieces(strand, &crimps, strung_pendant(d, parts), parts);
+    px_to_inches(strand_width(&pieces, parts) + clasp_w)
 }
 
 pub(crate) fn placed(piece: Piece, parts: &Parts, cx: f64, cy: f64, angle_deg: f64) -> Option<Placed> {
@@ -344,7 +365,7 @@ pub(crate) fn open_pieces(strand: &[usize], d: &Design, parts: &Parts) -> Vec<Pi
     if let Some(c) = clasp {
         pieces.push(Piece::Clasp(c, ClaspView::Left));
     }
-    pieces.extend(strand_pieces(strand, &crimps));
+    pieces.extend(strand_pieces(strand, &crimps, strung_pendant(d, parts), parts));
     if let Some(c) = clasp {
         pieces.push(Piece::Clasp(c, ClaspView::Right));
     }
@@ -352,7 +373,19 @@ pub(crate) fn open_pieces(strand: &[usize], d: &Design, parts: &Parts) -> Vec<Pi
 }
 
 pub(crate) fn pendant_piece(d: &Design, parts: &Parts) -> Option<Piece> {
-    d.pendant.filter(|&p| d.use_pendant && p < parts.pendants.len()).map(Piece::Pendant)
+    d.pendant
+        .filter(|&p| d.use_pendant && p < parts.pendants.len())
+        .map(Piece::Pendant)
+}
+
+/// The pendant if it's strung through a side-drilled hole (it sits in the strand).
+fn strung_pendant(d: &Design, parts: &Parts) -> Option<Piece> {
+    pendant_piece(d, parts).filter(|&p| parts.info(p).is_some_and(|i| i.strand_width > 0.0))
+}
+
+/// The pendant if it hangs below the strand from a bail (drawn after the strand).
+pub(crate) fn hanging_pendant(d: &Design, parts: &Parts) -> Option<Piece> {
+    pendant_piece(d, parts).filter(|&p| parts.info(p).is_some_and(|i| i.strand_width <= 0.0))
 }
 
 /// Lay the necklace out on a circle centred at (0,0), y pointing down.
@@ -360,7 +393,7 @@ pub(crate) fn pendant_piece(d: &Design, parts: &Parts) -> Option<Piece> {
 /// (down the left side first, as in 2013). Each piece's top faces the centre.
 pub fn layout_circular(strand: &[usize], d: &Design, parts: &Parts) -> Vec<Placed> {
     let (clasp, crimps) = finishing(d, parts);
-    let pieces = strand_pieces(strand, &crimps);
+    let pieces = strand_pieces(strand, &crimps, strung_pendant(d, parts), parts);
     let clasp_w = clasp.map_or(0.0, |c| parts.clasps[c].width_px());
     let total = strand_width(&pieces, parts) + clasp_w;
     if strand.is_empty() || total <= 0.0 {
@@ -379,8 +412,8 @@ pub fn layout_circular(strand: &[usize], d: &Design, parts: &Parts) -> Vec<Place
         let rad = theta.to_radians();
         out.extend(placed(p, parts, radius * rad.cos(), radius * rad.sin(), theta - 90.0));
     }
-    // The pendant hangs upright from the bottom of the circle (drawn last, on top).
-    if let Some(p) = pendant_piece(d, parts) {
+    // A hanging pendant hangs upright from the bottom of the circle (drawn last, on top).
+    if let Some(p) = hanging_pendant(d, parts) {
         out.extend(placed(p, parts, 0.0, radius, 0.0));
     }
     out
@@ -400,8 +433,8 @@ pub fn layout_linear(strand: &[usize], d: &Design, parts: &Parts) -> Vec<Placed>
         out.extend(placed(p, parts, x + info.strand_width / 2.0, 0.0, 0.0));
         x += info.strand_width;
     }
-    // The pendant hangs from the middle of the strand.
-    if let Some(p) = pendant_piece(d, parts) {
+    // A hanging pendant hangs from the middle of the strand.
+    if let Some(p) = hanging_pendant(d, parts) {
         out.extend(placed(p, parts, x / 2.0, 0.0, 0.0));
     }
     out
@@ -429,7 +462,10 @@ pub fn material_list(strand: &[usize], d: &Design, parts: &Parts) -> Vec<(usize,
         out.push((1, format!("{} (clasp)", parts.clasps[c].name)));
     }
     if let (Some(Piece::Pendant(p)), false) = (pendant_piece(d, parts), strand.is_empty()) {
-        out.push((1, format!("{} (pendant)", parts.pendants.get(p).map_or("", |b| b.name.as_str()))));
+        out.push((
+            1,
+            format!("{} (pendant)", parts.pendants.get(p).map_or("", |b| b.name.as_str())),
+        ));
     }
     out
 }
@@ -521,7 +557,12 @@ mod tests {
     fn clasp_and_crimps_add_length_and_pieces() {
         let (cat, cr, cl) = (catalog(), crimps(), clasps());
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &cr, clasps: &cl, pendants: &none };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &cr,
+            clasps: &cl,
+            pendants: &none,
+        };
         let strand = vec![0, 1, 2, 1, 0];
         let beads_px = 71.0 + 47.0 + 80.0 + 47.0 + 71.0;
 
@@ -564,6 +605,57 @@ mod tests {
     }
 
     #[test]
+    fn side_drilled_pendant_is_strung_in_the_middle() {
+        // Chlorinated quartz, 30 x 39 mm: the beads sit 25 mm apart either side of
+        // it, and the wire goes through it 6.5 mm down from the top.
+        let (cat, cr, cl) = (catalog(), crimps(), clasps());
+        let mut quartz = bead("Chlorinated-quartz_30x39mm", 354, 461);
+        quartz.adjust.string_width_px = 295; // 25 mm
+        quartz.adjust.y_offset_px = 461 / 2 - 77; // hole 6.5 mm from the top
+        let mut pendants = BeadCatalog::new();
+        pendants.push(quartz);
+        let parts = Parts {
+            beads: &cat,
+            crimps: &cr,
+            clasps: &cl,
+            pendants: &pendants,
+        };
+        let strand = vec![0, 1, 0, 0, 1, 0];
+        let mut d = Design {
+            clasp: Some(0),
+            crimp: Some(0),
+            pendant: Some(0),
+            ..Design::default()
+        };
+        let before = length_inches(&strand, &d, &parts);
+        d.use_pendant = true;
+        // It takes up 25 mm of the necklace.
+        assert!((length_inches(&strand, &d, &parts) - before - 295.0 / 300.0).abs() < 1e-9);
+
+        // Straight: between the 3rd and 4th beads, upright, hole on the strand.
+        let lin = layout_linear(&strand, &d, &parts);
+        let i = lin.iter().position(|p| p.piece == Piece::Pendant(0)).unwrap();
+        assert_eq!(lin.iter().filter(|p| p.piece == Piece::Pendant(0)).count(), 1);
+        let beads: Vec<&Placed> = lin.iter().filter(|p| matches!(p.piece, Piece::Bead(_))).collect();
+        assert!(beads[2].cx < lin[i].cx && lin[i].cx < beads[3].cx);
+        let gap = beads[3].cx - beads[2].cx - (cat.width_of(0) + cat.width_of(0)) / 2.0;
+        assert!((gap - 295.0).abs() < 1e-9, "{gap}");
+        assert_eq!((lin[i].cy, lin[i].angle_deg, lin[i].y_offset), (0.0, 0.0, 153.0));
+
+        // Circle: on the strand at the bottom, upright, and not drawn twice.
+        let circ = layout_circular(&strand, &d, &parts);
+        let pend: Vec<&Placed> = circ.iter().filter(|p| p.piece == Piece::Pendant(0)).collect();
+        assert_eq!(pend.len(), 1);
+        let r = circ[0].cy.abs();
+        assert!(pend[0].cx.abs() < 1e-6 && (pend[0].cy - r).abs() < 1e-6);
+        assert!(pend[0].angle_deg.abs() < 1e-6);
+        assert_eq!(
+            material_list(&strand, &d, &parts).last().unwrap().1,
+            "Chlorinated-quartz_30x39mm (pendant)"
+        );
+    }
+
+    #[test]
     fn pendant_hangs_from_the_middle_without_adding_length() {
         let (cat, cr, cl) = (catalog(), crimps(), clasps());
         let mut pendants = BeadCatalog::new();
@@ -571,12 +663,24 @@ mod tests {
         let mut tuned = bead("Angelite_31x60mmPendant", 366, 709);
         tuned.adjust.y_offset_px = 300;
         pendants.push(tuned);
-        let parts = Parts { beads: &cat, crimps: &cr, clasps: &cl, pendants: &pendants };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &cr,
+            clasps: &cl,
+            pendants: &pendants,
+        };
         let strand = vec![0, 1, 0, 1, 0, 1];
-        let mut d = Design { clasp: Some(0), crimp: Some(0), pendant: Some(0), ..Design::default() };
+        let mut d = Design {
+            clasp: Some(0),
+            crimp: Some(0),
+            pendant: Some(0),
+            ..Design::default()
+        };
         let before = length_inches(&strand, &d, &parts);
 
-        assert!(!layout_circular(&strand, &d, &parts).iter().any(|p| matches!(p.piece, Piece::Pendant(_))));
+        assert!(!layout_circular(&strand, &d, &parts)
+            .iter()
+            .any(|p| matches!(p.piece, Piece::Pendant(_))));
         d.use_pendant = true;
         assert_eq!(length_inches(&strand, &d, &parts), before);
 
@@ -613,9 +717,17 @@ mod tests {
         let mut pendants = BeadCatalog::new();
         pendants.push(agate);
         let (cat, cr, cl) = (catalog(), crimps(), clasps());
-        let parts = Parts { beads: &cat, crimps: &cr, clasps: &cl, pendants: &pendants };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &cr,
+            clasps: &cl,
+            pendants: &pendants,
+        };
         let info = parts.info(Piece::Pendant(0)).unwrap();
-        assert!((info.x_shift - 3.5).abs() < 1e-9, "picture centre within a few px of the hang point");
+        assert!(
+            (info.x_shift - 3.5).abs() < 1e-9,
+            "picture centre within a few px of the hang point"
+        );
         assert_eq!(info.y_offset, 262.0);
         assert_eq!(592.0 / 2.0 - info.y_offset, 34.0); // the strand passes 34 px below its top (the bail)
 
@@ -634,9 +746,15 @@ mod tests {
         d.patterns[0].set(1, 1);
         d.mode = DesignMode::Manual;
         assert!(build_strand(&d, &cat).is_empty());
-        d.manual.push(ManualItem::Pattern { pattern: 0, mirrored: false });
+        d.manual.push(ManualItem::Pattern {
+            pattern: 0,
+            mirrored: false,
+        });
         d.manual.push(ManualItem::Bead(2));
-        d.manual.push(ManualItem::Pattern { pattern: 0, mirrored: true });
+        d.manual.push(ManualItem::Pattern {
+            pattern: 0,
+            mirrored: true,
+        });
         d.target_length_inches = 30.0; // ignored in manual mode
         d.left_adjust = 5; // ignored too
         assert_eq!(build_strand(&d, &cat), vec![0, 1, 2, 1, 0]);

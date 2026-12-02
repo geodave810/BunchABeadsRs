@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 1170" width="1320" height="1170" font-family="Segoe UI, Ubuntu, 'DejaVu Sans', Arial, sans-serif">
+<title>Bunch-a-Beads: how the code fits together</title>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>
+<rect width="1320" height="1170" fill="#ffffff"/>
+<text x="660.0" y="44" font-size="26" font-weight="bold" fill="#222" text-anchor="middle">Bunch-a-Beads Pattern Designer: how the code fits together</text>
+<text x="660.0" y="72" font-size="15" font-weight="normal" fill="#555" text-anchor="middle">One Rust workspace builds both the desktop program and the web page from the same code.</text>
+<rect x="100.0" y="92.0" width="520" height="72" rx="36" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="360" y="114.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Desktop program</text>
+<text x="360" y="134.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">Windows, Linux, macOS  ·  cargo build --release</text>
+<text x="360" y="152.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">GitHub Actions makes the three downloads</text>
+<rect x="700.0" y="92.0" width="520" height="72" rx="36" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="960" y="114.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Web page</text>
+<text x="960" y="134.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">any browser, as WebAssembly  ·  trunk build</text>
+<text x="960" y="152.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">index.html + web-samples folder</text>
+<path d="M360,164 L360,196" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M960,164 L960,196" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="40" y="198" width="1240" height="200" rx="14" fill="#f1f7fc" stroke="#3a86b4" stroke-width="2"/>
+<text x="58" y="226" font-size="18" font-weight="bold" fill="#222" text-anchor="start">beads-app</text>
+<text x="58" y="246" font-size="13.5" font-weight="normal" fill="#555" text-anchor="start" font-style="italic">the program’s window and tabs (egui / eframe)</text>
+<rect x="50.0" y="276.0" width="200" height="84" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="150" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">main.rs</text>
+<text x="150" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">starts the window</text>
+<text x="150" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">or the web page</text>
+<rect x="270.0" y="276.0" width="300" height="84" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="420" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">app.rs</text>
+<text x="420" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">all 12 tabs and buttons,</text>
+<text x="420" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">undo and history, drawing</text>
+<rect x="590.0" y="276.0" width="220" height="84" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="700" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">images.rs</text>
+<text x="700" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">bead picture cache</text>
+<text x="700" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">for the screen</text>
+<rect x="830.0" y="276.0" width="200" height="84" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="930" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">text.rs</text>
+<text x="930" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">writing on saved</text>
+<text x="930" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">pictures</text>
+<rect x="1050.0" y="276.0" width="200" height="84" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="1150" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">settings_file.rs</text>
+<text x="1150" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">finds and saves</text>
+<text x="1150" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">BunchABeads.ini</text>
+<path d="M420,398 L420,448" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="399.88" y="414.5" width="40.24" height="20.5" rx="4" fill="#ffffff"/>
+<text x="420.0" y="428" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">uses</text>
+<rect x="40" y="450" width="830" height="490" rx="14" fill="#fbf7ef" stroke="#a8865a" stroke-width="2"/>
+<text x="58" y="478" font-size="18" font-weight="bold" fill="#222" text-anchor="start">beads-core</text>
+<text x="58" y="498" font-size="13.5" font-weight="normal" fill="#555" text-anchor="start" font-style="italic">all the bead logic: no window, works the same everywhere, covered by tests</text>
+<rect x="65.0" y="517.0" width="250" height="70" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="190" y="537.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">catalog.rs</text>
+<text x="190" y="557.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">bead pictures, sizes,</text>
+<text x="190" y="575.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">.txt adjustments, folders</text>
+<rect x="330.0" y="517.0" width="250" height="70" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="455" y="537.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">pattern.rs</text>
+<text x="455" y="557.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">12-bead patterns, shifting,</text>
+<text x="455" y="575.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">automatic patterns</text>
+<rect x="595.0" y="517.0" width="250" height="70" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="720" y="537.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">design.rs</text>
+<text x="720" y="557.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">fills the length, clasp,</text>
+<text x="720" y="575.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">crimps, layouts, materials</text>
+<rect x="65.0" y="599.0" width="250" height="70" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="190" y="619.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">manual.rs</text>
+<text x="190" y="639.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">manual designs</text>
+<text x="190" y="657.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">(Edit Patterns tab)</text>
+<rect x="330.0" y="599.0" width="250" height="70" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="455" y="619.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">arc.rs</text>
+<text x="455" y="639.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">arc and hanging views</text>
+<text x="455" y="657.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">(catenary curve)</text>
+<rect x="595.0" y="599.0" width="250" height="70" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="720" y="619.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">render.rs</text>
+<text x="720" y="639.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">draws the pictures for</text>
+<text x="720" y="657.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">Save Image and PDF</text>
+<rect x="65.0" y="681.0" width="250" height="70" rx="10" fill="#f8e7a4" stroke="#c19a1c" stroke-width="2"/>
+<text x="190" y="701.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">colour.rs</text>
+<text x="190" y="721.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">bead colours from photos,</text>
+<text x="190" y="739.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">colour schemes</text>
+<rect x="330.0" y="681.0" width="250" height="70" rx="10" fill="#eadff7" stroke="#8a63b8" stroke-width="2"/>
+<text x="455" y="701.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">beadmaker.rs</text>
+<text x="455" y="721.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">draws generated beads:</text>
+<text x="455" y="739.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">shapes, materials, light</text>
+<rect x="595.0" y="681.0" width="250" height="70" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="720" y="701.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">inventory.rs</text>
+<text x="720" y="721.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">stock, prices, costs,</text>
+<text x="720" y="739.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">shopping list</text>
+<rect x="65.0" y="763.0" width="250" height="70" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="190" y="783.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">pdf.rs</text>
+<text x="190" y="803.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">the one-page PDF</text>
+<text x="190" y="821.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">design sheet</text>
+<rect x="330.0" y="763.0" width="250" height="70" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="455" y="783.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">design_file.rs</text>
+<text x="455" y="803.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">saves and opens designs,</text>
+<text x="455" y="821.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">reads 2013 bookmarks</text>
+<rect x="595.0" y="763.0" width="250" height="70" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="720" y="783.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">settings.rs</text>
+<text x="720" y="803.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">settings file, reads</text>
+<text x="720" y="821.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">the 2013 BaBPro.ini</text>
+<rect x="65.0" y="845.0" width="250" height="70" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="190" y="865.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">memfs.rs</text>
+<text x="190" y="885.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">file store kept in</text>
+<text x="190" y="903.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">memory (web version)</text>
+<rect x="330.0" y="845.0" width="250" height="70" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="455" y="865.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">rng.rs</text>
+<text x="455" y="885.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">random numbers for</text>
+<text x="455" y="903.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">automatic designs</text>
+<path d="M1080,398 L1080,448" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="957.8199999999999" y="414.5" width="244.36" height="20.5" rx="4" fill="#ffffff"/>
+<text x="1080.0" y="428" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">files, dialogs, background work</text>
+<rect x="900" y="450" width="380" height="490" rx="14" fill="#f1f7fc" stroke="#3a86b4" stroke-width="2"/>
+<text x="918" y="478" font-size="18" font-weight="bold" fill="#222" text-anchor="start">platform.rs</text>
+<text x="918" y="498" font-size="13.5" font-weight="normal" fill="#555" text-anchor="start" font-style="italic">what differs between desktop and web</text>
+<rect x="920.0" y="515.0" width="340" height="150" rx="10" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="1090" y="549.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">On the desktop</text>
+<text x="1090" y="569.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">files on the computer’s disk</text>
+<text x="1090" y="587.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">the computer’s own Open and</text>
+<text x="1090" y="605.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">Save dialogs</text>
+<text x="1090" y="623.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">colour analysis on a</text>
+<text x="1090" y="641.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">background thread</text>
+<rect x="920.0" y="715.0" width="340" height="190" rx="10" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="1090" y="760.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">In the browser</text>
+<text x="1090" y="780.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">files kept in browser storage</text>
+<text x="1090" y="798.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">(via memfs.rs)</text>
+<text x="1090" y="816.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">Save = download, Open = upload</text>
+<text x="1090" y="834.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">work done a little each frame</text>
+<text x="1090" y="852.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">sample photos downloaded</text>
+<text x="1090" y="870.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">from web-samples</text>
+<path d="M845,880 L905,880" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)" stroke-dasharray="7 5"/>
+<text x="830" y="868" font-size="13" font-weight="normal" fill="#555" text-anchor="end" font-style="italic">catalog.rs reads the bead</text>
+<text x="830" y="886" font-size="13" font-weight="normal" fill="#555" text-anchor="end" font-style="italic">folders through platform.rs</text>
+<path d="M1090,940 L1090,988" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="1029.0" y="955.5" width="122.00000000000001" height="19.5" rx="4" fill="#ffffff"/>
+<text x="1090.0" y="968" font-size="12.5" font-weight="bold" fill="#444" text-anchor="middle">reads and writes</text>
+<rect x="40" y="990" width="1240" height="160" rx="14" fill="#fbf7ef" stroke="#a8865a" stroke-width="2"/>
+<text x="58" y="1018" font-size="18" font-weight="bold" fill="#222" text-anchor="start">Files</text>
+<text x="58" y="1038" font-size="13.5" font-weight="normal" fill="#555" text-anchor="start" font-style="italic">on the computer, or kept in the browser for the web version</text>
+<rect x="80.0" y="1054.0" width="220" height="76" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="190" y="1077.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">Bead folders</text>
+<text x="190" y="1097.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">Beads, Clasps, Crimps,</text>
+<text x="190" y="1115.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">Pendants: PNG + .txt</text>
+<rect x="320.0" y="1054.0" width="220" height="76" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="430" y="1077.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">BunchABeads.ini</text>
+<text x="430" y="1097.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">folders, options,</text>
+<text x="430" y="1115.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">screen size</text>
+<rect x="560.0" y="1054.0" width="220" height="76" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="670" y="1077.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">Designs</text>
+<text x="670" y="1097.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">bookmarks and saved</text>
+<text x="670" y="1115.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">designs (.txt)</text>
+<rect x="800.0" y="1054.0" width="220" height="76" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="910" y="1086.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">Inventory.csv</text>
+<text x="910" y="1106.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">stock and prices</text>
+<rect x="1040.0" y="1054.0" width="220" height="76" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="1150" y="1077.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">What you save</text>
+<text x="1150" y="1097.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">PNG pictures, PDF sheets,</text>
+<text x="1150" y="1115.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">shopping lists (CSV)</text>
+</svg>

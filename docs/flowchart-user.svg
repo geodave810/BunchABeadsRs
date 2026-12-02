@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 1640" width="1320" height="1640" font-family="Segoe UI, Ubuntu, 'DejaVu Sans', Arial, sans-serif">
+<title>Bunch-a-Beads: designing a necklace</title>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>
+<rect width="1320" height="1640" fill="#ffffff"/>
+<text x="660.0" y="44" font-size="26" font-weight="bold" fill="#222" text-anchor="middle">Bunch-a-Beads Pattern Designer: designing a necklace</text>
+<text x="660.0" y="72" font-size="15" font-weight="normal" fill="#555" text-anchor="middle">Each box names the tab or button to use. Colours match the program's buttons.</text>
+<rect x="280.0" y="98.0" width="560" height="74" rx="37" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="560" y="130.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Start Bunch-a-Beads</text>
+<text x="560" y="150.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">First time: Bead &amp; Clasp Folders tab, choose BAB_library as the Main Folder</text>
+<rect x="330.0" y="225.0" width="460" height="80" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="560" y="251.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Pick beads</text>
+<text x="560" y="271.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Main tab bead list</text>
+<text x="560" y="289.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Filter by Folder, Find or Colour</text>
+<path d="M560,172 L560,223" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="955.0" y="185.0" width="330" height="70" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
+<text x="1120" y="215.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Your bead photos</text>
+<text x="1120" y="235.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">PNG pictures at 300 dpi in the Beads folder</text>
+<rect x="955.0" y="273.0" width="330" height="84" rx="10" fill="#eadff7" stroke="#8a63b8" stroke-width="2"/>
+<text x="1120" y="301.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Bead Maker tab</text>
+<text x="1120" y="321.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Draw beads, or wrap a stone photo</text>
+<text x="1120" y="339.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Save to Beads Folder</text>
+<path d="M955,220 L870,220 L870,252 L792,252" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M955,315 L870,315 L870,280 L792,280" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<polygon points="560,353.0 725.0,405 560,457.0 395.0,405" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="560" y="400" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">How do you make</text>
+<text x="560" y="420" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">the pattern?</text>
+<path d="M560,306 L560,351" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="55.0" y="510.0" width="320" height="100" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="215" y="537.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">By hand</text>
+<text x="215" y="557.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Select 1 to 12 and Remove</text>
+<text x="215" y="575.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Drag beads, Ctrl+click and shift</text>
+<text x="215" y="593.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Reorder, Swap, Copy</text>
+<rect x="400.0" y="510.0" width="320" height="100" rx="10" fill="#f8e7a4" stroke="#c19a1c" stroke-width="2"/>
+<text x="560" y="537.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Automatically</text>
+<text x="560" y="557.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Automatic Pattern or Slide Show</text>
+<text x="560" y="575.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Random or Symmetrical</text>
+<text x="560" y="593.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Colour scheme, Min and Max beads</text>
+<rect x="745.0" y="510.0" width="320" height="100" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="905" y="546.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Open a saved design</text>
+<text x="905" y="566.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Open… or the Bookmarks tab</text>
+<text x="905" y="584.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">(2013 bookmarks open too)</text>
+<path d="M395,405 L215,405 L215,508" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M560,457 L560,508" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M725,405 L905,405 L905,508" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="273.54" y="384.5" width="62.92" height="20.5" rx="4" fill="#ffffff"/>
+<text x="305.0" y="398" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">by hand</text>
+<rect x="768.42" y="384.5" width="93.16000000000001" height="20.5" rx="4" fill="#ffffff"/>
+<text x="815.0" y="398" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">from a file</text>
+<path d="M215,610 L215,640" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M560,610 L560,640" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M905,610 L905,640" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M215,640 L905,640" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M560,640 L560,668" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="310.0" y="669.0" width="500" height="86" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="560" y="698.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Choose the # of Patterns</text>
+<text x="560" y="718.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">1 Pattern – Linear  ·  1 Pattern – Mirrored</text>
+<text x="560" y="736.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">2 Patterns  ·  Manual Edit Design</text>
+<rect x="955.0" y="662.0" width="330" height="100" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1120" y="689.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Edit Patterns tab</text>
+<text x="1120" y="709.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Manual design, piece by piece:</text>
+<text x="1120" y="727.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">add, insert, replace, delete,</text>
+<text x="1120" y="745.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">split patterns into beads</text>
+<path d="M810,712 L953,712" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)" stroke-dasharray="7 5"/>
+<rect x="835.42" y="690.5" width="93.16000000000001" height="20.5" rx="4" fill="#ffffff"/>
+<text x="882.0" y="704" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">Manual Edit</text>
+<path d="M560,755 L560,790" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="310.0" y="792.0" width="500" height="108" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="560" y="823.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Finish the necklace</text>
+<text x="560" y="843.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Length, and − Sub / + Add to even up the ends</text>
+<text x="560" y="861.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Clasp and crimp beads (Options tab)</text>
+<text x="560" y="879.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Pendant and its hang point (Pendants tab)</text>
+<path d="M560,900 L560,935" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="400.0" y="936.0" width="320" height="64" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="560" y="963.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Draw Design</text>
+<text x="560" y="983.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">automatic with Auto Refresh</text>
+<path d="M560,1000 L560,1030" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M215,1030 L905,1030" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M215,1030 L215,1054" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M560,1030 L560,1054" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M905,1030 L905,1054" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="55.0" y="1056.0" width="320" height="88" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="215" y="1086.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Circular Design</text>
+<text x="215" y="1106.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">The necklace in a circle,</text>
+<text x="215" y="1124.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">material list on the picture</text>
+<rect x="400.0" y="1056.0" width="320" height="88" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="560" y="1086.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Linear Design</text>
+<text x="560" y="1106.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">A straight strand,</text>
+<text x="560" y="1124.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">zoom or actual size</text>
+<rect x="745.0" y="1056.0" width="320" height="88" rx="10" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="905" y="1086.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Arc Design</text>
+<text x="905" y="1106.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Hanging between two hands,</text>
+<text x="905" y="1124.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">or the 2013 arc</text>
+<path d="M215,1144 L215,1168" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M560,1144 L560,1168" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M905,1144 L905,1168" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M215,1168 L905,1168" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M560,1168 L560,1192" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<polygon points="560,1192.0 690.0,1244 560,1296.0 430.0,1244" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="560" y="1239" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">Happy with</text>
+<text x="560" y="1259" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">the design?</text>
+<path d="M430,1244 L16,1244 L16,265 L328,265" fill="none" stroke="#b4552d" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="22.6" y="815" width="26.8" height="22" rx="4" fill="#ffffff"/>
+<text x="36.0" y="830" font-size="15" font-weight="bold" fill="#444" text-anchor="middle">no</text>
+<text x="28" y="1235" font-size="13" font-weight="normal" fill="#b4552d" text-anchor="start" font-style="italic">change beads, patterns or length</text>
+<rect x="564.4" y="1301" width="35.2" height="22" rx="4" fill="#ffffff"/>
+<text x="582.0" y="1316" font-size="15" font-weight="bold" fill="#444" text-anchor="middle">yes</text>
+<path d="M560,1296 L560,1340" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M155,1340 L965,1340" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M155,1340 L155,1364" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M425,1340 L425,1364" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M695,1340 L695,1364" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M965,1340 L965,1364" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="35.0" y="1366.0" width="240" height="92" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="155" y="1398.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Save it</text>
+<text x="155" y="1418.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Bookmark (Ctrl+B)</text>
+<text x="155" y="1436.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">or Save (Ctrl+S)</text>
+<rect x="305.0" y="1366.0" width="240" height="92" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="425" y="1398.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Save Image</text>
+<text x="425" y="1418.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">PNG picture of</text>
+<text x="425" y="1436.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">any design view</text>
+<rect x="575.0" y="1366.0" width="240" height="92" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="695" y="1398.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Print / PDF</text>
+<text x="695" y="1418.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">One-page design sheet</text>
+<text x="695" y="1436.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">with the parts list</text>
+<rect x="845.0" y="1366.0" width="240" height="92" rx="10" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="965" y="1398.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Material List</text>
+<text x="965" y="1418.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Inventory tab: cost and</text>
+<text x="965" y="1436.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">shopping list (CSV)</text>
+<path d="M155,1458 L155,1482" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M425,1458 L425,1482" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M695,1458 L695,1482" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M965,1458 L965,1482" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M155,1482 L965,1482" fill="none" stroke="#555" stroke-width="2"/>
+<path d="M560,1482 L560,1508" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="380.0" y="1510.0" width="360" height="60" rx="30" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="560" y="1545.7" font-size="19" font-weight="bold" fill="#222" text-anchor="middle">String the necklace!</text>
+<rect x="70" y="1597" width="22" height="16" rx="4" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
+<text x="100" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Patterns</text>
+<rect x="198" y="1597" width="22" height="16" rx="4" fill="#f8e7a4" stroke="#c19a1c" stroke-width="2"/>
+<text x="228" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Automatic designs</text>
+<rect x="398" y="1597" width="22" height="16" rx="4" fill="#d8f1d3" stroke="#4a9a45" stroke-width="2"/>
+<text x="428" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Drawing and views</text>
+<rect x="598" y="1597" width="22" height="16" rx="4" fill="#efdfc6" stroke="#a8865a" stroke-width="2"/>
+<text x="628" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Opening, saving, printing</text>
+<rect x="862" y="1597" width="22" height="16" rx="4" fill="#eadff7" stroke="#8a63b8" stroke-width="2"/>
+<text x="892" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Bead Maker</text>
+<rect x="1006" y="1597" width="22" height="16" rx="4" fill="#f4f4f2" stroke="#8a8a86" stroke-width="2"/>
+<text x="1036" y="1610" font-size="14" font-weight="normal" fill="#444" text-anchor="start">Start / finish</text>
+</svg>
