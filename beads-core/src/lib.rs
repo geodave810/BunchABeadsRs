@@ -17,6 +17,8 @@ pub mod render;
 pub mod rng;
 pub mod settings;
 pub mod wire;
+pub mod wire_anim;
+pub mod wire_parts;
 
 pub use catalog::{BeadAdjust, BeadCatalog, BeadInfo, ClaspInfo, ImageInfo};
 pub use design::{ClaspView, Design, DesignMode, Parts, Piece, Placed};

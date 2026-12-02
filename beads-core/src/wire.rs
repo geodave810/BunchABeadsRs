@@ -16,6 +16,7 @@ use crate::arc::Catenary;
 use crate::catalog::{px_to_inches, BeadCatalog, PX_PER_MM};
 use crate::design::{placed, ClaspView, Parts, Piece, Placed};
 use crate::render::{Fit, Rgba};
+use crate::wire_parts::{Part, PartKind};
 use std::f64::consts::PI;
 
 /// Most links a pattern can hold, and most beads on one link.
@@ -68,7 +69,7 @@ impl Metal {
             Metal::Brass => "Brass",
             Metal::Bronze => "Bronze",
             Metal::SterlingSilver => "Sterling silver",
-            Metal::Argentium => "Argentium silver",
+            Metal::Argentium => "Argentium® Silver",
             Metal::FineSilver => "Fine silver",
             Metal::GoldFilled => "Gold-filled",
             Metal::RoseGoldFilled => "Rose gold-filled",
@@ -84,12 +85,20 @@ impl Metal {
             Metal::Brass => "Brass",
             Metal::Bronze => "Bronze",
             Metal::SterlingSilver => "Sterling",
-            Metal::Argentium => "Argentium",
+            Metal::Argentium => "ArgentiumSilver",
             Metal::FineSilver => "FineSilver",
             Metal::GoldFilled => "GoldFilled",
             Metal::RoseGoldFilled => "RoseGoldFilled",
             Metal::SilverPlated => "SilverPlated",
             Metal::StainlessSteel => "Stainless",
+        }
+    }
+
+    /// The name inside a sentence: lower case, except trademarks keep their capitals.
+    pub fn in_text(self) -> String {
+        match self {
+            Metal::Argentium => self.label().to_string(),
+            _ => self.label().to_lowercase(),
         }
     }
 
@@ -111,6 +120,9 @@ impl Metal {
 
     fn parse(s: &str) -> Option<Metal> {
         let t = norm(s);
+        if t == "argentium" {
+            return Some(Metal::Argentium); // files from 0.19.0-0.19.5
+        }
         Metal::ALL
             .into_iter()
             .find(|m| norm(m.key()) == t || norm(m.label()) == t)
@@ -165,6 +177,8 @@ pub enum Connector {
     Direct,
     /// A jump ring between links (and to the clasp).
     JumpRing,
+    /// A hand-made figure-8 link between links (Wire Parts).
+    Figure8,
 }
 
 impl Connector {
@@ -172,9 +186,140 @@ impl Connector {
         match self {
             Connector::Direct => "direct",
             Connector::JumpRing => "jump ring",
+            Connector::Figure8 => "figure-8",
         }
     }
 }
+
+/// The clasp of a bracelet or necklace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClaspKind {
+    /// A bought clasp, chosen on the Options tab.
+    #[default]
+    Bought,
+    /// A hand-made S-hook (Wire Parts).
+    SHook,
+    /// A hand-made hook and eye (Wire Parts).
+    HookEye,
+    /// A hand-made hook with a spiral tip, and an eye.
+    SpiralHook,
+    /// A hand-made hook with a bead on it, and an eye.
+    BeadHook,
+    /// A hand-made hook of doubled wire, and an eye.
+    DoubleHook,
+    /// A hand-made toggle: a bar and a ring.
+    Toggle,
+}
+
+impl ClaspKind {
+    pub const ALL: [ClaspKind; 7] = [
+        ClaspKind::Bought,
+        ClaspKind::SHook,
+        ClaspKind::HookEye,
+        ClaspKind::SpiralHook,
+        ClaspKind::BeadHook,
+        ClaspKind::DoubleHook,
+        ClaspKind::Toggle,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ClaspKind::Bought => "Bought (Options tab)",
+            ClaspKind::SHook => "S-hook (hand-made)",
+            ClaspKind::HookEye => "Hook and eye (hand-made)",
+            ClaspKind::SpiralHook => "Spiral hook and eye (hand-made)",
+            ClaspKind::BeadHook => "Bead hook and eye (hand-made)",
+            ClaspKind::DoubleHook => "Double-wire hook and eye (hand-made)",
+            ClaspKind::Toggle => "Toggle: bar and ring (hand-made)",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            ClaspKind::Bought => "bought",
+            ClaspKind::SHook => "s-hook",
+            ClaspKind::HookEye => "hook-eye",
+            ClaspKind::SpiralHook => "spiral-hook",
+            ClaspKind::BeadHook => "bead-hook",
+            ClaspKind::DoubleHook => "double-hook",
+            ClaspKind::Toggle => "toggle",
+        }
+    }
+    /// The hook of a hook-and-eye clasp.
+    pub fn hook(self) -> Option<PartKind> {
+        match self {
+            ClaspKind::HookEye => Some(PartKind::Hook),
+            ClaspKind::SpiralHook => Some(PartKind::SpiralHook),
+            ClaspKind::BeadHook => Some(PartKind::BeadHook),
+            ClaspKind::DoubleHook => Some(PartKind::DoubleHook),
+            _ => None,
+        }
+    }
+    /// The hand-made clasp that uses this part, if it is a hook or toggle part.
+    pub fn using(kind: PartKind) -> Option<ClaspKind> {
+        match kind {
+            PartKind::SHook => Some(ClaspKind::SHook),
+            PartKind::Hook => Some(ClaspKind::HookEye),
+            PartKind::SpiralHook => Some(ClaspKind::SpiralHook),
+            PartKind::BeadHook => Some(ClaspKind::BeadHook),
+            PartKind::DoubleHook => Some(ClaspKind::DoubleHook),
+            PartKind::ToggleBar | PartKind::ToggleRing => Some(ClaspKind::Toggle),
+            _ => None,
+        }
+    }
+}
+
+/// The eye a hook clasp catches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EyeKind {
+    #[default]
+    Figure8,
+    Ring,
+    Spiral,
+}
+
+impl EyeKind {
+    pub const ALL: [EyeKind; 3] = [EyeKind::Figure8, EyeKind::Ring, EyeKind::Spiral];
+    pub fn label(self) -> &'static str {
+        match self {
+            EyeKind::Figure8 => "Figure-8 eye",
+            EyeKind::Ring => "Ring eye",
+            EyeKind::Spiral => "Spiral eye",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            EyeKind::Figure8 => "figure-8",
+            EyeKind::Ring => "ring",
+            EyeKind::Spiral => "spiral",
+        }
+    }
+    /// The eye made from this part, if it is one.
+    pub fn of(kind: PartKind) -> Option<EyeKind> {
+        match kind {
+            PartKind::RingEye => Some(EyeKind::Ring),
+            PartKind::SpiralEye => Some(EyeKind::Spiral),
+            _ => None,
+        }
+    }
+}
+
+/// Earrings: bought ear wires, or hand-made French hooks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EarWireKind {
+    #[default]
+    Bought,
+    Handmade,
+}
+
+/// Earrings: the bottom link on a bought head pin or a hand-made spiral one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeadPinKind {
+    #[default]
+    Bought,
+    Spiral,
+}
+
+/// Gauge of hand-made ear wires (bought ones are drawn at 21 ga).
+pub const EAR_WIRE_GAUGE: u32 = 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WireMode {
@@ -214,8 +359,23 @@ pub struct WireDesign {
     pub target_length_inches: f64,
     pub length_adjust: i32,
     pub use_clasp: bool,
+    pub clasp_kind: ClaspKind,
     /// Earrings: the last link is made on a head pin (one loop, at the top).
     pub headpin: bool,
+    pub headpin_kind: HeadPinKind,
+    pub ear_wires: EarWireKind,
+    /// Wire Parts sizes, mm: figure-8 loop inside, S-hook length, hook length,
+    /// spiral across; and the spiral's turns.
+    pub figure8_mm: f64,
+    pub shook_mm: f64,
+    pub hook_mm: f64,
+    pub spiral_mm: f64,
+    pub spiral_turns: f64,
+    /// The eye of a hook clasp, and its inside size, mm.
+    pub eye_kind: EyeKind,
+    pub eye_mm: f64,
+    /// Toggle ring inside size, mm (the bar's length follows it).
+    pub toggle_mm: f64,
 }
 
 impl Default for WireDesign {
@@ -236,7 +396,18 @@ impl Default for WireDesign {
             target_length_inches: 7.5,
             length_adjust: 0,
             use_clasp: true,
+            clasp_kind: ClaspKind::Bought,
             headpin: true,
+            headpin_kind: HeadPinKind::Bought,
+            ear_wires: EarWireKind::Bought,
+            figure8_mm: 3.0,
+            shook_mm: 16.0,
+            hook_mm: 20.0,
+            spiral_mm: 6.0,
+            spiral_turns: 2.5,
+            eye_kind: EyeKind::Figure8,
+            eye_mm: 5.0,
+            toggle_mm: 12.0,
         }
     }
 }
@@ -270,6 +441,93 @@ impl WireDesign {
     fn ring_od(&self) -> f64 {
         self.ring_mm * PX_PER_MM + 2.0 * self.ring_d()
     }
+    /// Gauge for hand-made clasps: two sizes thicker than the links (firmer).
+    pub fn clasp_gauge(&self) -> u32 {
+        self.gauge.saturating_sub(2).clamp(14, 20)
+    }
+
+    /// A Wire Parts component with this design's sizes. (A bead hook is drawn
+    /// with a 6 mm bead: `part_in` gives it the design's bead.)
+    pub fn part(&self, kind: PartKind) -> Part {
+        let cg = self.clasp_gauge();
+        match kind {
+            PartKind::Figure8 => Part::new(kind, self.gauge, self.figure8_mm, 1.0),
+            PartKind::SHook => Part::new(kind, cg, self.shook_mm, 1.0),
+            PartKind::Hook | PartKind::SpiralHook | PartKind::BeadHook | PartKind::DoubleHook => {
+                Part::new(kind, cg, self.hook_mm, 1.0)
+            }
+            PartKind::EarWire => Part::new(kind, EAR_WIRE_GAUGE, 0.0, 1.0),
+            PartKind::SpiralHeadPin => Part::new(kind, self.gauge, self.spiral_mm, self.spiral_turns),
+            PartKind::ToggleRing => Part::new(kind, cg, self.toggle_mm, 1.0),
+            // Long enough to lie across the ring without slipping through.
+            PartKind::ToggleBar => Part::new(kind, cg, self.toggle_mm + 2.0 * gauge_mm(cg) + 8.0, 1.0),
+            PartKind::RingEye | PartKind::SpiralEye => Part::new(kind, cg, self.eye_mm, 1.0),
+        }
+    }
+
+    /// Like `part`, with the bead hook's bead taken from the design.
+    pub fn part_in(&self, kind: PartKind, cat: &BeadCatalog) -> Part {
+        let p = self.part(kind);
+        match self.hook_bead() {
+            Some(b) if kind == PartKind::BeadHook => p.with_bead(cat.width_of(b) / PX_PER_MM),
+            _ => p,
+        }
+    }
+
+    /// The bead on a bead hook: the first bead of the first link.
+    pub fn hook_bead(&self) -> Option<usize> {
+        self.used_links().first().and_then(|&i| self.links[i].beads.first().copied())
+    }
+
+    /// The eye of a hook clasp.
+    pub fn eye(&self) -> Part {
+        let kind = match self.eye_kind {
+            EyeKind::Figure8 => PartKind::Figure8,
+            EyeKind::Ring => PartKind::RingEye,
+            EyeKind::Spiral => PartKind::SpiralEye,
+        };
+        Part::new(kind, self.clasp_gauge(), self.eye_mm, 1.0)
+    }
+
+    /// The parts of a hand-made clasp: at the start of the chain, and at its end.
+    fn clasp_parts(&self, cat: &BeadCatalog) -> Option<(Part, Option<Part>)> {
+        let kind = self.handmade_clasp()?;
+        Some(match kind {
+            ClaspKind::SHook => (self.part(PartKind::SHook), None),
+            ClaspKind::Toggle => (self.part(PartKind::ToggleBar), Some(self.part(PartKind::ToggleRing))),
+            _ => (self.part_in(kind.hook()?, cat), Some(self.eye())),
+        })
+    }
+
+    /// The ear wire drawn (hand-made: 20 ga; bought: 21 ga).
+    fn ear_part(&self) -> Part {
+        let g = if self.ear_wires == EarWireKind::Handmade { EAR_WIRE_GAUGE } else { 21 };
+        Part::new(PartKind::EarWire, g, 0.0, 1.0)
+    }
+
+    /// The hand-made clasp in use, if any.
+    pub fn handmade_clasp(&self) -> Option<ClaspKind> {
+        (self.mode == WireMode::Chain && self.use_clasp && self.clasp_kind != ClaspKind::Bought).then_some(self.clasp_kind)
+    }
+
+    fn spiral_pin(&self) -> bool {
+        self.headpin_kind == HeadPinKind::Spiral
+    }
+
+    /// The piece between links (jump ring or figure-8): outside size and wire, px.
+    fn conn_od(&self) -> f64 {
+        match self.connector {
+            Connector::Figure8 => self.part(PartKind::Figure8).extent() * PX_PER_MM,
+            _ => self.ring_od(),
+        }
+    }
+    fn conn_d(&self) -> f64 {
+        match self.connector {
+            Connector::Figure8 => self.d(),
+            _ => self.ring_d(),
+        }
+    }
+
     /// Stem between the beads and a loop (covered by the wraps), px.
     fn neck(&self) -> f64 {
         match self.loop_style {
@@ -355,10 +613,21 @@ impl WireDesign {
             "loops"
         } else if a.connector != b.connector || a.ring_mm != b.ring_mm || a.ring_gauge != b.ring_gauge {
             "joins"
-        } else if a.use_clasp != b.use_clasp {
+        } else if a.use_clasp != b.use_clasp || a.clasp_kind != b.clasp_kind || a.eye_kind != b.eye_kind {
             "clasp"
-        } else if a.headpin != b.headpin {
+        } else if a.headpin != b.headpin || a.headpin_kind != b.headpin_kind {
             "head pin"
+        } else if a.ear_wires != b.ear_wires {
+            "ear wires"
+        } else if a.figure8_mm != b.figure8_mm
+            || a.shook_mm != b.shook_mm
+            || a.hook_mm != b.hook_mm
+            || a.spiral_mm != b.spiral_mm
+            || a.spiral_turns != b.spiral_turns
+            || a.eye_mm != b.eye_mm
+            || a.toggle_mm != b.toggle_mm
+        {
+            "part sizes"
         } else {
             "change"
         };
@@ -398,7 +667,14 @@ impl WireDesign {
             .map_or(0.0, |l| l.beads.iter().map(|&b| cat.width_of(b)).sum());
         let end = self.neck() + self.loop_od();
         let beads_mm = beads_px / PX_PER_MM;
-        if headpin {
+        if headpin && self.spiral_pin() {
+            let sp = self.part(PartKind::SpiralHeadPin);
+            LinkSize {
+                beads_px,
+                length_px: end + beads_px + sp.extent() * PX_PER_MM,
+                wire_mm: beads_mm + self.loop_wire_mm() + sp.path_len(),
+            }
+        } else if headpin {
             let head = self.d() * 1.2;
             LinkSize {
                 beads_px,
@@ -419,7 +695,7 @@ impl WireDesign {
     pub fn joint_px(&self) -> f64 {
         match self.connector {
             Connector::Direct => -2.0 * self.d(),
-            Connector::JumpRing => (self.ring_od() - 2.0 * (self.d() + self.ring_d())).max(0.0),
+            _ => self.conn_od() - 2.0 * (self.d() + self.conn_d()),
         }
     }
 
@@ -428,13 +704,40 @@ impl WireDesign {
     fn end_joint_px(&self) -> f64 {
         match self.connector {
             Connector::Direct => -self.d(),
-            Connector::JumpRing => (self.ring_od() - (self.d() + self.ring_d()) - self.ring_d()).max(0.0),
+            _ => self.conn_od() - (self.d() + self.conn_d()) - self.conn_d(),
         }
     }
 
     /// The clasp used (index into `parts.clasps`), if any.
     fn clasp(&self, clasp: Option<usize>, parts: &Parts) -> Option<usize> {
-        clasp.filter(|&c| self.use_clasp && self.mode == WireMode::Chain && c < parts.clasps.len())
+        clasp.filter(|&c| {
+            self.use_clasp && self.clasp_kind == ClaspKind::Bought && self.mode == WireMode::Chain && c < parts.clasps.len()
+        })
+    }
+
+    /// What a hand-made clasp adds to a chain's length, px.
+    fn handmade_clasp_px(&self, parts: &Parts) -> f64 {
+        let Some(&first) = self.used_links().first() else { return 0.0 };
+        self.length_px(&[first], parts, None) - self.link_size(first, parts.beads, false).length_px
+    }
+
+    /// How much shorter a chain with a hand-made clasp is when closed: the hook
+    /// sits over the loop (or eye) at the other end, px.
+    fn worn_overlap_px(&self) -> f64 {
+        match self.handmade_clasp() {
+            Some(ClaspKind::SHook) => self.loop_od() + self.part(PartKind::SHook).d() * PX_PER_MM,
+            Some(ClaspKind::Toggle) => {
+                // Closed, the bar lies across the middle of the ring.
+                let ring = self.part(PartKind::ToggleRing);
+                self.part(PartKind::ToggleBar).extent() * PX_PER_MM + (ring.size / 2.0 + ring.d()) * PX_PER_MM
+            }
+            Some(k) => {
+                let e = self.eye();
+                let hook = self.part(k.hook().unwrap_or(PartKind::Hook));
+                (e.size + 2.0 * e.d()) * PX_PER_MM + hook.d() * PX_PER_MM
+            }
+            None => 0.0,
+        }
     }
 
     /// The order of links on the piece (indices into `links`).
@@ -449,9 +752,11 @@ impl WireDesign {
         if self.mode == WireMode::Earrings {
             return used;
         }
-        let clasp_px = self
-            .clasp(clasp, parts)
-            .map_or(0.0, |c| parts.clasps[c].width_px() + 2.0 * self.end_joint_px());
+        let clasp_px = match self.clasp(clasp, parts) {
+            Some(c) => parts.clasps[c].width_px() + 2.0 * self.end_joint_px(),
+            None if self.handmade_clasp().is_some() => self.handmade_clasp_px(parts),
+            None => 0.0,
+        };
         let room = self.target_length_inches.clamp(1.0, 40.0) * crate::catalog::PX_PER_INCH - clasp_px;
         let sizes: Vec<f64> = used.iter().map(|&i| self.link_size(i, cat, false).length_px).collect();
         let mut out = Vec::new();
@@ -482,7 +787,7 @@ impl WireDesign {
         if seq.is_empty() {
             return 0.0;
         }
-        if self.mode == WireMode::Earrings {
+        if self.mode == WireMode::Earrings || self.handmade_clasp().is_some() {
             // Walk the drawing, so the length always matches what is shown.
             let mut scratch = WireDrawing::default();
             let mut pen = Pen {
@@ -490,7 +795,10 @@ impl WireDesign {
                 dr: &mut scratch,
                 metal: self.metal,
             };
-            return self.draw_earring(&mut pen, seq, parts);
+            if self.mode == WireMode::Earrings {
+                return self.draw_earring(&mut pen, seq, parts);
+            }
+            return self.draw_chain(&mut pen, seq, parts, clasp) - self.worn_overlap_px();
         }
         let cat = parts.beads;
         let links: f64 = seq
@@ -509,25 +817,23 @@ impl WireDesign {
         self.mode == WireMode::Earrings && self.headpin && k + 1 == len
     }
 
-    /// Number of jump rings for one piece: between links, plus one to each clasp
-    /// half (chain) or one above each link (earrings, the first to the ear wire).
-    fn ring_count(&self, n_links: usize, has_clasp: bool) -> usize {
-        if self.connector != Connector::JumpRing || n_links == 0 {
+    /// Number of jump rings or figure-8s for one piece: between links, plus one
+    /// to each end of a chain with a clasp (the S-hook only at its fixed end),
+    /// or one above each link (earrings, the first to the ear wire).
+    fn conn_count(&self, n_links: usize, has_clasp: bool) -> usize {
+        if self.connector == Connector::Direct || n_links == 0 {
             return 0;
         }
-        match self.mode {
-            WireMode::Chain => n_links - 1 + if has_clasp { 2 } else { 0 },
-            WireMode::Earrings => n_links,
+        match (self.mode, self.handmade_clasp()) {
+            (WireMode::Earrings, _) => n_links,
+            (WireMode::Chain, Some(ClaspKind::SHook)) => n_links,
+            (WireMode::Chain, Some(_)) => n_links + 1,
+            (WireMode::Chain, _) => n_links - 1 + if has_clasp { 2 } else { 0 },
         }
     }
 
-    fn wire_name(&self) -> String {
-        format!(
-            "Wire {}ga {} {}",
-            self.gauge,
-            self.metal.key(),
-            self.temper.label().replace(' ', "-")
-        )
+    fn wire_name(&self, gauge: u32) -> String {
+        format!("Wire {}ga {} {}", gauge, self.metal.key(), self.temper.label().replace(' ', "-"))
     }
 
     /// Everything needed to make the piece.
@@ -553,8 +859,13 @@ impl WireDesign {
             }
         }
 
-        // Wire: one cut length per kind of link.
-        let mut wire_mm = 0.0;
+        // Wire, kept per gauge (links, and any hand-made parts).
+        let mut wire: Vec<(u32, f64)> = vec![(self.gauge, 0.0)];
+        let mut add_wire = |g: u32, mm: f64| match wire.iter_mut().find(|w| w.0 == g) {
+            Some(w) => w.1 += mm,
+            None => wire.push((g, mm)),
+        };
+        // One cut length per kind of link.
         let mut cuts: Vec<(usize, usize, f64)> = Vec::new(); // (link, count, mm each)
         let mut headpin: Option<(usize, f64)> = None;
         for (k, &li) in seq.iter().enumerate() {
@@ -562,20 +873,56 @@ impl WireDesign {
             let size = self.link_size(li, cat, hp);
             if hp {
                 headpin = Some((li, size.wire_mm));
+                if self.spiral_pin() {
+                    add_wire(self.gauge, size.wire_mm * pieces as f64);
+                }
                 continue;
             }
-            wire_mm += size.wire_mm * pieces as f64;
+            add_wire(self.gauge, size.wire_mm * pieces as f64);
             match cuts.iter_mut().find(|c| c.0 == li) {
                 Some(c) => c.1 += pieces,
                 None => cuts.push((li, pieces, size.wire_mm)),
             }
         }
-        let rings = self.ring_count(seq.len(), self.clasp(clasp, parts).is_some()) * pieces;
-        let wire_in = wire_mm / 25.4;
+        // Hand-made parts: (what, count, the part).
+        let n_conn = self.conn_count(seq.len(), self.clasp(clasp, parts).is_some()) * pieces;
+        let mut made: Vec<(&str, usize, Part)> = Vec::new();
+        if self.connector == Connector::Figure8 && n_conn > 0 {
+            made.push(("Figure-8 links", n_conn, self.part(PartKind::Figure8)));
+        }
+        if let Some((first, last)) = self.clasp_parts(cat) {
+            let name = |p: &Part| match p.kind {
+                PartKind::Figure8 => "Figure-8 eye",
+                k => k.label(),
+            };
+            made.push((name(&first), 1, first));
+            if let Some(p) = last {
+                made.push((name(&p), 1, p));
+            }
+            if first.kind == PartKind::BeadHook {
+                if let Some(info) = self.hook_bead().and_then(|b| cat.get(b)) {
+                    match r.items.iter_mut().find(|(_, n)| *n == info.name) {
+                        Some(e) => e.0 += 1,
+                        None => r.items.push((1, info.name.clone())),
+                    }
+                }
+            }
+        }
+        if self.mode == WireMode::Earrings && self.ear_wires == EarWireKind::Handmade {
+            made.push(("Ear wires", 2, self.ear_part()));
+        }
+        for (_, n, part) in &made {
+            add_wire(part.gauge, part.wire_mm() * *n as f64);
+        }
+        let rings = if self.connector == Connector::JumpRing { n_conn } else { 0 };
+        let wire_in: f64 = wire.iter().map(|w| w.1).sum::<f64>() / 25.4;
+        let main_in = wire[0].1 / 25.4;
         r.wire_inches = wire_in;
-        if wire_in > 0.0 {
-            r.items
-                .push((wire_in.ceil() as usize, format!("{} (inches)", self.wire_name())));
+        for &(g, mm) in &wire {
+            if mm > 0.0 {
+                r.items
+                    .push(((mm / 25.4).ceil() as usize, format!("{} (inches)", self.wire_name(g))));
+            }
         }
         if rings > 0 {
             r.items.push((
@@ -589,7 +936,9 @@ impl WireDesign {
             ));
         }
         let mut headpin_text = None;
-        if let Some((li, need_mm)) = headpin {
+        if let (Some((li, need_mm)), true) = (headpin, self.spiral_pin()) {
+            headpin_text = Some((li, need_mm / 25.4, String::new()));
+        } else if let Some((li, need_mm)) = headpin {
             let need_in = need_mm / 25.4;
             let name = match HEAD_PIN_INCHES.iter().find(|&&l| l >= need_in) {
                 Some(l) => format!("HeadPin {}in {}ga {}", fmt_num(*l), self.gauge, self.metal.key()),
@@ -603,7 +952,7 @@ impl WireDesign {
             r.items.push((pieces, name.clone()));
             headpin_text = Some((li, need_in, name));
         }
-        if self.mode == WireMode::Earrings {
+        if self.mode == WireMode::Earrings && self.ear_wires == EarWireKind::Bought {
             r.items.push((2, format!("EarWire {}", self.metal.key())));
         }
         if let Some(c) = self.clasp(clasp, parts) {
@@ -619,12 +968,16 @@ impl WireDesign {
             .push(format!("{what}: {:.2} in ({:.1} cm)", length_in, length_in * 2.54));
         r.summary.push(format!(
             "Wire: {:.1} in of {} ga ({:.2} mm) {} {}",
-            wire_in,
+            main_in,
             self.gauge,
             self.d_mm(),
             self.temper.label(),
-            self.metal.label().to_lowercase()
+            self.metal.in_text()
         ));
+        for &(g, mm) in wire.iter().skip(1) {
+            r.summary
+                .push(format!("  and {:.1} in of {} ga ({:.2} mm) for the hand-made parts", mm / 25.4, g, gauge_mm(g)));
+        }
         r.summary.push(format!(
             "Links: {}{}, {} loops, {} ({} mm inside)",
             seq.len(),
@@ -645,12 +998,30 @@ impl WireDesign {
             ));
         }
         if let Some((li, need_in, name)) = &headpin_text {
+            if self.spiral_pin() {
+                r.cut_list.push(format!(
+                    "Link {} (bottom, spiral head pin): cut {} x {:.2} in ({:.0} mm)",
+                    link_letter(*li),
+                    pieces,
+                    need_in,
+                    need_in * 25.4
+                ));
+            } else {
+                r.cut_list.push(format!(
+                    "Link {} (bottom): {} x {} - needs {:.2} in",
+                    link_letter(*li),
+                    pieces,
+                    name,
+                    need_in
+                ));
+            }
+        }
+        for (what, n, part) in &made {
             r.cut_list.push(format!(
-                "Link {} (bottom): {} x {} - needs {:.2} in",
-                link_letter(*li),
-                pieces,
-                name,
-                need_in
+                "{what}: cut {n} x {:.2} in ({:.0} mm) of {} ga",
+                part.wire_mm() / 25.4,
+                part.wire_mm(),
+                part.gauge
             ));
         }
 
@@ -672,13 +1043,25 @@ impl WireDesign {
                 fmt_num(self.loop_mm)
             ),
         };
-        if !cuts.is_empty() {
+        let pieces_to_cut = cuts.iter().map(|c| c.1).sum::<usize>()
+            + made.iter().map(|m| m.1).sum::<usize>()
+            + if headpin_text.is_some() && self.spiral_pin() { pieces } else { 0 };
+        if pieces_to_cut > 0 {
+            s(&mut r, format!("Cut the wire as in the cut list ({pieces_to_cut} pieces)."));
+        }
+        if !made.is_empty() || (headpin_text.is_some() && self.spiral_pin()) {
+            // In a sentence: "figure-8 links", "hook clasp", but "S-hook clasp".
+            let lower = |t: &str| match t.chars().nth(1) {
+                Some('-') => t.to_string(),
+                _ => t[..1].to_lowercase() + &t[1..],
+            };
+            let mut names: Vec<String> = made.iter().map(|m| lower(m.0)).collect();
+            if headpin_text.is_some() && self.spiral_pin() {
+                names.push("spiral head pins".into());
+            }
             s(
                 &mut r,
-                format!(
-                    "Cut the wire as in the cut list ({} pieces).",
-                    cuts.iter().map(|c| c.1).sum::<usize>()
-                ),
+                format!("Make the {} (the Wire Parts tab shows how).", join_words(&names)),
             );
         }
         s(&mut r, format!("For each link, make {loop_how}."));
@@ -692,6 +1075,13 @@ impl WireDesign {
                 &mut r,
                 "Make the second loop. To join links, open a loop sideways (twist, don't pull apart), hook the next link on and twist it closed.".into(),
             ),
+            (_, Connector::Figure8) => {
+                s(&mut r, "Make the second loop to finish the link.".into());
+                s(
+                    &mut r,
+                    "Join the links with the figure-8 links: open a loop of the figure-8 sideways, hook it on and close it flush.".into(),
+                );
+            }
             (_, Connector::JumpRing) => {
                 s(&mut r, "Make the second loop to finish the link.".into());
                 s(
@@ -707,13 +1097,28 @@ impl WireDesign {
             WireMode::Chain if self.clasp(clasp, parts).is_some() => {
                 s(&mut r, "Attach the clasp halves to the end loops.".into())
             }
-            WireMode::Chain => {}
+            WireMode::Chain => match self.handmade_clasp() {
+                Some(ClaspKind::SHook) => s(
+                    &mut r,
+                    "Squeeze one hook of the S-hook shut onto the first link; the other hook catches the loop at the far end.".into(),
+                ),
+                Some(ClaspKind::Toggle) => s(
+                    &mut r,
+                    "Fix the toggle bar's loop to the first link and the ring's small loop to the last link. The bar end must pass through the ring: if a bulky link stops it, add a jump ring or two by the bar.".into(),
+                ),
+                Some(_) => s(
+                    &mut r,
+                    format!(
+                        "Fix the hook's loop to the first link and the {} to the last link (open their loops sideways).",
+                        self.eye_kind.label().to_lowercase()
+                    ),
+                ),
+                None => {}
+            },
             WireMode::Earrings => {
                 if headpin_text.is_some() {
-                    s(
-                        &mut r,
-                        "Bottom link: thread the beads onto the head pin and make one loop at the top.".into(),
-                    );
+                    let pin = if self.spiral_pin() { "spiral head pin" } else { "head pin" };
+                    s(&mut r, format!("Bottom link: thread the beads onto the {pin} and make one loop at the top."));
                 }
                 s(&mut r, "Open the ear wire's loop sideways, hook the top link on and close it. Make the second earring the same way.".into());
             }
@@ -760,7 +1165,7 @@ impl WireDesign {
                     .flat_map(|&i| self.links[i].beads.iter())
                     .filter_map(|&b| cat.get(b))
                     .map(|b| b.height_px as f64)
-                    .fold(EarWire::new().width(), f64::max);
+                    .fold(EAR_WIRE_WIDTH * PX_PER_MM, f64::max);
                 let gap = widest + 12.0 * PX_PER_MM;
                 for e in 0..2 {
                     let mut pen = Pen {
@@ -775,9 +1180,11 @@ impl WireDesign {
         dr
     }
 
-    fn draw_chain(&self, pen: &mut Pen, seq: &[usize], parts: &Parts, clasp: Option<usize>) {
-        let (d, rd) = (self.d(), self.ring_d());
-        let rings = self.connector == Connector::JumpRing;
+    /// Draws the chain from s = 0; returns where it ends.
+    fn draw_chain(&self, pen: &mut Pen, seq: &[usize], parts: &Parts, clasp: Option<usize>) -> f64 {
+        let d = self.d();
+        let cd = self.conn_d();
+        let conn = self.connector != Connector::Direct;
         let clasp = self.clasp(clasp, parts);
         let half_width = |view| {
             let c = clasp.unwrap_or(0);
@@ -790,54 +1197,71 @@ impl WireDesign {
             let w = half_width(ClaspView::Left);
             pen.piece(Piece::Clasp(c, ClaspView::Left), parts, s + w / 2.0);
             s += w;
-            // The first link hooks into the clasp's eye (through a jump ring if used).
-            s = if rings {
-                self.ring(pen, s - rd) - (d + rd)
-            } else {
-                s - d
-            };
+            // The first link hooks into the clasp's eye (through a jump ring or figure-8 if used).
+            s = if conn { self.conn(pen, s - cd) - (d + cd) } else { s - d };
+        } else if let Some((p, _)) = self.clasp_parts(parts.beads) {
+            let start = s;
+            // A bead hook's wire goes behind its bead.
+            s = pen.part_on(&p, s, p.kind == PartKind::BeadHook);
+            if let (Some(((bx, _), _)), Some(b)) = (p.bead_at(), self.hook_bead()) {
+                pen.bead(b, parts.beads, start + (bx - p.span().0) * PX_PER_MM);
+            }
+            s = self.join(pen, s, p.d() * PX_PER_MM, d);
         }
         for (k, &li) in seq.iter().enumerate() {
             if k > 0 {
-                s = if rings {
-                    self.ring(pen, s - (d + rd)) - (d + rd)
-                } else {
-                    s - 2.0 * d
-                };
+                s = self.join(pen, s, d, d);
             }
-            let face = rings || k % 2 == 0;
+            let face = conn || k % 2 == 0;
             s = self.link(pen, li, parts.beads, s, face, false);
         }
         if let Some(c) = clasp {
-            s = if rings {
-                self.ring(pen, s - (d + rd)) - rd
-            } else {
-                s - d
-            };
+            s = if conn { self.conn(pen, s - (d + cd)) - cd } else { s - d };
             let w = half_width(ClaspView::Right);
             pen.piece(Piece::Clasp(c, ClaspView::Right), parts, s + w / 2.0);
+            s += w;
+        } else if let Some((_, Some(p))) = self.clasp_parts(parts.beads) {
+            s = self.join(pen, s, d, p.d() * PX_PER_MM);
+            s = pen.part(&p, s);
+        }
+        s
+    }
+
+    /// From the end of one piece (its wire `prev_d` thick) to the start of the
+    /// next (`next_d` thick): hooked straight on, or through a jump ring or
+    /// figure-8, which is drawn. Returns where the next piece starts.
+    fn join(&self, pen: &mut Pen, s: f64, prev_d: f64, next_d: f64) -> f64 {
+        if self.connector == Connector::Direct {
+            return s - (prev_d + next_d);
+        }
+        let cd = self.conn_d();
+        self.conn(pen, s - (prev_d + cd)) - (cd + next_d)
+    }
+
+    /// Draws the piece between links (jump ring or figure-8) starting at `s`;
+    /// returns where it ends.
+    fn conn(&self, pen: &mut Pen, s: f64) -> f64 {
+        match self.connector {
+            Connector::Figure8 => pen.part(&self.part(PartKind::Figure8), s),
+            _ => self.ring(pen, s),
         }
     }
 
     /// Draws one earring hanging down from s = 0 (the top of the ear wire's
     /// loop); returns where its bottom is.
     fn draw_earring(&self, pen: &mut Pen, seq: &[usize], parts: &Parts) -> f64 {
-        let ew = EarWire::new();
-        ew.draw(pen);
-        let (d, rd) = (self.d(), self.ring_d());
-        let rings = self.connector == Connector::JumpRing;
-        let mut s = ew.loop_od();
-        let mut prev_d = ew.d();
+        let ear = self.ear_part();
+        // Placed so its loop's top is at s = 0.
+        pen.part(&ear, ear.span().0 * PX_PER_MM);
+        let ed = ear.d() * PX_PER_MM;
+        let mut s = (2.5 + 2.0 * ear.d()) * PX_PER_MM; // the bottom of its loop
+        let mut prev_d = ed;
         for (k, &li) in seq.iter().enumerate() {
-            s = if rings {
-                self.ring(pen, s - (prev_d + rd)) - (rd + d)
-            } else {
-                s - (prev_d + d)
-            };
+            s = self.join(pen, s, prev_d, self.d());
             // The ear wire's loop is face-on, so with direct joins the first link is turned.
-            let face = rings || k % 2 == 1;
+            let face = self.connector != Connector::Direct || k % 2 == 1;
             s = self.link(pen, li, parts.beads, s, face, self.is_headpin(k, seq.len()));
-            prev_d = d;
+            prev_d = self.d();
         }
         s
     }
@@ -871,6 +1295,10 @@ impl WireDesign {
             let w = cat.width_of(b);
             pen.bead(b, cat, at + w / 2.0);
             at += w;
+        }
+        if headpin && self.spiral_pin() {
+            // The stem carries on into the spiral below the beads.
+            return pen.part(&self.part(PartKind::SpiralHeadPin), b1);
         }
         if headpin {
             // The head: a little flat disc across the end of the pin.
@@ -909,44 +1337,8 @@ impl WireDesign {
     }
 }
 
-/// A French-hook ear wire (21 ga), drawn above the first link.
-struct EarWire {
-    d_mm: f64,
-    loop_mm: f64,
-}
-
-impl EarWire {
-    fn new() -> Self {
-        EarWire {
-            d_mm: gauge_mm(21),
-            loop_mm: 2.5,
-        }
-    }
-    fn d(&self) -> f64 {
-        self.d_mm * PX_PER_MM
-    }
-    fn loop_od(&self) -> f64 {
-        (self.loop_mm + 2.0 * self.d_mm) * PX_PER_MM
-    }
-    fn width(&self) -> f64 {
-        16.0 * PX_PER_MM
-    }
-    fn draw(&self, pen: &mut Pen) {
-        let mm = PX_PER_MM;
-        let d = self.d();
-        let od = self.loop_od();
-        pen.loop_at(od / 2.0, (od - d) / 2.0, d, true);
-        // Up from the loop, over the top, down the back. (s down, t sideways)
-        let mut pts = vec![(d / 2.0, 0.0), (-7.0 * mm, 0.0)];
-        for i in 0..=16 {
-            let a = PI * i as f64 / 16.0; // 0 = front, PI = back
-            pts.push((-7.0 * mm - 6.0 * mm * a.sin(), 6.0 * mm - 6.0 * mm * a.cos()));
-        }
-        pts.push((6.0 * mm, 12.4 * mm));
-        pts.push((9.0 * mm, 13.6 * mm));
-        pen.wire(pts, false, d, false);
-    }
-}
+/// Room allowed for an ear wire beside the beads when laying out a pair, mm.
+const EAR_WIRE_WIDTH: f64 = 16.0;
 
 /// How a chain is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1079,6 +1471,27 @@ impl Pen<'_> {
         });
     }
 
+    /// Draws a Wire Parts component with its start (the low end of its span)
+    /// at `s`; returns where it ends.
+    fn part(&mut self, p: &Part, s: f64) -> f64 {
+        self.part_on(p, s, false)
+    }
+
+    /// `part`, drawn behind the beads when `back`.
+    fn part_on(&mut self, p: &Part, s: f64, back: bool) -> f64 {
+        let (lo, hi) = p.span();
+        let pts = p
+            .path()
+            .into_iter()
+            .map(|(x, y)| {
+                let (along, side) = if p.kind.hangs() { (y, x) } else { (x, y) };
+                (s + (along - lo) * PX_PER_MM, side * PX_PER_MM)
+            })
+            .collect();
+        self.wire(pts, false, p.d() * PX_PER_MM, back);
+        s + (hi - lo) * PX_PER_MM
+    }
+
     /// A loop centred at `s`: radius `r` to the wire's centre line.
     fn loop_at(&mut self, s: f64, r: f64, d: f64, face: bool) {
         let squash = if face { 1.0 } else { 0.3 };
@@ -1132,6 +1545,15 @@ impl WireReport {
             }
         }
         t
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn join_words(w: &[String]) -> String {
+    match w {
+        [] => String::new(),
+        [a] => a.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -1211,8 +1633,12 @@ impl WireDesign {
         let b = |v: bool| if v { "true" } else { "false" };
         let mut t = format!(
             "{FILE_HEADER}\n[Wire]\nversion = 1\n; chain or earrings\nmode = {}\ngauge = {}\nmetal = {}\ntemper = {}\n\
-             ; simple or wrapped\nloops = {}\nloop_mm = {}\nwraps = {}\ngrip_mm = {}\n; direct or jump ring\n\
-             connector = {}\nring_mm = {}\nring_gauge = {}\nlength_inches = {}\nlength_adjust = {}\nuse_clasp = {}\nheadpin = {}\n\n[Links]\n",
+             ; simple or wrapped\nloops = {}\nloop_mm = {}\nwraps = {}\ngrip_mm = {}\n; direct, jump ring or figure-8\n\
+             connector = {}\nring_mm = {}\nring_gauge = {}\nlength_inches = {}\nlength_adjust = {}\nuse_clasp = {}\n\
+             ; bought, s-hook, hook-eye, spiral-hook, bead-hook, double-hook or toggle\nclasp = {}\n\
+             ; the eye of a hook clasp: figure-8, ring or spiral\neye = {}\nheadpin = {}\n; bought or spiral\nheadpin_type = {}\n\
+             ; bought or handmade\near_wires = {}\n\n[Parts]\nfigure8_mm = {}\ns_hook_mm = {}\nhook_mm = {}\n\
+             spiral_mm = {}\nspiral_turns = {}\neye_mm = {}\ntoggle_mm = {}\n\n[Links]\n",
             match self.mode {
                 WireMode::Chain => "chain",
                 WireMode::Earrings => "earrings",
@@ -1230,7 +1656,24 @@ impl WireDesign {
             fmt_num(self.target_length_inches),
             self.length_adjust,
             b(self.use_clasp),
+            self.clasp_kind.key(),
+            self.eye_kind.key(),
             b(self.headpin),
+            match self.headpin_kind {
+                HeadPinKind::Bought => "bought",
+                HeadPinKind::Spiral => "spiral",
+            },
+            match self.ear_wires {
+                EarWireKind::Bought => "bought",
+                EarWireKind::Handmade => "handmade",
+            },
+            fmt_num(self.figure8_mm),
+            fmt_num(self.shook_mm),
+            fmt_num(self.hook_mm),
+            fmt_num(self.spiral_mm),
+            fmt_num(self.spiral_turns),
+            fmt_num(self.eye_mm),
+            fmt_num(self.toggle_mm),
         );
         for l in &self.links {
             let names: Vec<&str> = l
@@ -1287,11 +1730,33 @@ impl WireDesign {
                 ("wire", "wraps") => w.wraps = v.parse().map_or(w.wraps, |n: u32| n.clamp(1, 10)),
                 ("wire", "grip_mm") => w.grip_mm = num(w.grip_mm).clamp(0.0, 60.0),
                 ("wire", "connector") => {
-                    w.connector = if norm(v) == "jumpring" {
-                        Connector::JumpRing
-                    } else {
-                        Connector::Direct
+                    w.connector = match norm(v).as_str() {
+                        "jumpring" => Connector::JumpRing,
+                        "figure8" => Connector::Figure8,
+                        _ => Connector::Direct,
                     }
+                }
+                ("wire", "clasp") => {
+                    w.clasp_kind = ClaspKind::ALL
+                        .into_iter()
+                        .find(|k| norm(k.key()) == norm(v))
+                        .unwrap_or_default()
+                }
+                ("wire", "headpin_type") => {
+                    w.headpin_kind = if norm(v) == "spiral" { HeadPinKind::Spiral } else { HeadPinKind::Bought }
+                }
+                ("wire", "ear_wires") => {
+                    w.ear_wires = if norm(v) == "handmade" { EarWireKind::Handmade } else { EarWireKind::Bought }
+                }
+                ("parts", "figure8_mm") => w.figure8_mm = num(w.figure8_mm).clamp(1.5, 12.0),
+                ("parts", "s_hook_mm") => w.shook_mm = num(w.shook_mm).clamp(8.0, 40.0),
+                ("parts", "hook_mm") => w.hook_mm = num(w.hook_mm).clamp(10.0, 40.0),
+                ("parts", "spiral_mm") => w.spiral_mm = num(w.spiral_mm).clamp(3.0, 20.0),
+                ("parts", "spiral_turns") => w.spiral_turns = num(w.spiral_turns).clamp(1.0, 6.0),
+                ("parts", "eye_mm") => w.eye_mm = num(w.eye_mm).clamp(3.0, 15.0),
+                ("parts", "toggle_mm") => w.toggle_mm = num(w.toggle_mm).clamp(6.0, 30.0),
+                ("wire", "eye") => {
+                    w.eye_kind = EyeKind::ALL.into_iter().find(|k| norm(k.key()) == norm(v)).unwrap_or_default()
                 }
                 ("wire", "ring_mm") => w.ring_mm = num(w.ring_mm).clamp(1.0, 20.0),
                 ("wire", "ring_gauge") => w.ring_gauge = v.parse().map_or(w.ring_gauge, |g: u32| g.clamp(10, 30)),
@@ -1605,12 +2070,26 @@ mod tests {
         w.mode = WireMode::Earrings;
         w.loop_mm = 2.5;
         w.length_adjust = -2;
+        w.clasp_kind = ClaspKind::Toggle;
+        w.eye_kind = EyeKind::Spiral;
+        w.eye_mm = 6.5;
+        w.toggle_mm = 14.0;
+        w.headpin_kind = HeadPinKind::Spiral;
+        w.ear_wires = EarWireKind::Handmade;
+        w.figure8_mm = 3.5;
+        w.shook_mm = 18.0;
+        w.hook_mm = 22.0;
+        w.spiral_mm = 7.0;
+        w.spiral_turns = 3.0;
         let text = w.to_text(&cat);
         assert!(WireDesign::is_wire_file(&text));
         let (back, missing) = WireDesign::from_text(&text, &cat);
         assert!(missing.is_empty());
         assert_eq!(back, w);
 
+        let (old, _) = WireDesign::from_text("[Wire]\nmetal = Argentium\n", &cat);
+        assert_eq!(old.metal, Metal::Argentium);
+        assert_eq!(Metal::parse(Metal::Argentium.key()), Some(Metal::Argentium));
         let (_, missing) = WireDesign::from_text("[Links]\nlink = Gold4mmRD | Nope\n", &cat);
         assert_eq!(missing, vec!["Nope".to_string()]);
     }
@@ -1701,6 +2180,130 @@ mod tests {
         assert_eq!(w.links, vec![b(0), b(1)]);
         let mut none = WireDesign::default();
         assert_eq!(none.remove_empty_links(0), 0);
+    }
+
+    fn walk(w: &WireDesign, parts: &Parts) -> (f64, WireDrawing) {
+        let seq = w.build(parts, Some(0));
+        (w.length_px(&seq, parts, Some(0)), w.layout(parts, Some(0), WireView::Straight))
+    }
+
+    #[test]
+    fn figure8_links_join_the_chain() {
+        let (cat, cl) = (catalog(), clasps());
+        let none = BeadCatalog::new();
+        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
+        let mut w = design();
+        w.connector = Connector::Figure8;
+        let seq = w.build(&parts, Some(0));
+        let len = px_to_inches(w.length_px(&seq, &parts, Some(0)));
+        assert!((len - 7.5).abs() < 0.6, "{len}");
+        let r = w.report(&parts, Some(0));
+        // One figure-8 between links and one to each clasp half; no jump rings.
+        let cut = r.cut_list.iter().find(|l| l.starts_with("Figure-8 links")).unwrap();
+        assert!(cut.contains(&format!("cut {} x", seq.len() + 1)), "{cut}");
+        assert!(!r.items.iter().any(|i| i.1.starts_with("JumpRing")));
+        assert!(r.steps.iter().any(|s| s.contains("figure-8 links")));
+        // Drawn end to end as calculated.
+        let dr = w.layout(&parts, Some(0), WireView::Straight);
+        let first = dr.pieces.first().unwrap();
+        let last = dr.pieces.last().unwrap();
+        let drawn = (last.cx + last.width / 2.0) - (first.cx - first.width / 2.0);
+        assert!((drawn - 8.0 - w.length_px(&seq, &parts, Some(0))).abs() < 3.0 * w.d(), "{drawn}");
+    }
+
+    #[test]
+    fn handmade_clasps() {
+        let (cat, cl) = (catalog(), clasps());
+        let none = BeadCatalog::new();
+        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
+        for kind in [ClaspKind::SHook, ClaspKind::HookEye, ClaspKind::Toggle] {
+            let mut w = design();
+            w.clasp_kind = kind;
+            let (len, dr) = walk(&w, &parts);
+            assert!((px_to_inches(len) - 7.5).abs() < 0.6, "{kind:?} {}", px_to_inches(len));
+            // No bought clasp pictures; the clasp is wire.
+            assert!(dr.pieces.iter().all(|p| matches!(p.piece, Piece::Bead(_))));
+            let r = w.report(&parts, Some(0));
+            assert!(!r.items.iter().any(|i| i.1.ends_with("(clasp)")), "{kind:?}");
+            // Wire for the links (20 ga) and for the clasp (18 ga).
+            assert!(r.items.iter().any(|i| i.1 == "Wire 18ga Copper half-hard (inches)"), "{:?}", r.items);
+            assert!(r.items.iter().any(|i| i.1 == "Wire 20ga Copper half-hard (inches)"));
+            assert!(r.summary.iter().any(|l| l.contains("of 18 ga")));
+            let want = match kind {
+                ClaspKind::SHook => vec!["S-hook clasp: cut 1 x"],
+                ClaspKind::Toggle => vec!["Toggle bar: cut 1 x", "Toggle ring: cut 1 x"],
+                _ => vec!["Hook clasp: cut 1 x", "Figure-8 eye: cut 1 x"],
+            };
+            for wnt in want {
+                assert!(r.cut_list.iter().any(|l| l.starts_with(wnt) && l.ends_with("of 18 ga")), "{:?}", r.cut_list);
+            }
+            assert!(r.steps.iter().any(|s| s.contains("Wire Parts tab")));
+            // Worn length is a little shorter than laid out.
+            let laid = dr.bounds().unwrap();
+            assert!(len < laid.2 - laid.0);
+        }
+    }
+
+    #[test]
+    fn every_hook_with_every_eye() {
+        let (cat, cl) = (catalog(), clasps());
+        let none = BeadCatalog::new();
+        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
+        for kind in [ClaspKind::HookEye, ClaspKind::SpiralHook, ClaspKind::BeadHook, ClaspKind::DoubleHook] {
+            for eye in EyeKind::ALL {
+                let mut w = design();
+                w.clasp_kind = kind;
+                w.eye_kind = eye;
+                let (len, dr) = walk(&w, &parts);
+                assert!((px_to_inches(len) - 7.5).abs() < 0.6, "{kind:?} {eye:?} {}", px_to_inches(len));
+                assert!(dr.bounds().is_some());
+                let r = w.report(&parts, Some(0));
+                let hook = kind.hook().unwrap().label();
+                assert!(r.cut_list.iter().any(|l| l.starts_with(&format!("{hook}: cut 1 x"))), "{:?}", r.cut_list);
+                let eye_name = if eye == EyeKind::Figure8 { "Figure-8 eye" } else { eye.label() };
+                assert!(r.cut_list.iter().any(|l| l.starts_with(&format!("{eye_name}: cut 1 x"))), "{:?}", r.cut_list);
+                assert!(r.steps.iter().any(|s| s.contains(&eye.label().to_lowercase())));
+                if kind == ClaspKind::BeadHook {
+                    // The bead on the hook is Link A's first bead (Gold4mmRD), drawn and counted.
+                    let seq = w.build(&parts, Some(0));
+                    let in_links = seq.iter().filter(|&&l| l == 0).count() * 2;
+                    let gold = r.items.iter().find(|i| i.1 == "Gold4mmRD").unwrap().0;
+                    assert_eq!(gold, in_links + 1);
+                    let beads = dr.pieces.iter().filter(|p| p.piece == Piece::Bead(1)).count();
+                    assert_eq!(beads, in_links + 1);
+                    assert!((w.part_in(PartKind::BeadHook, &cat).bead_mm - 4.0).abs() < 0.1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn handmade_earring_parts() {
+        let cat = catalog();
+        let none = BeadCatalog::new();
+        let parts = Parts { beads: &cat, crimps: &none, clasps: &[], pendants: &none };
+        let mut w = design();
+        w.mode = WireMode::Earrings;
+        let bought = w.length_px(&w.build(&parts, None), &parts, None);
+        w.ear_wires = EarWireKind::Handmade;
+        w.headpin_kind = HeadPinKind::Spiral;
+        let r = w.report(&parts, None);
+        assert!(!r.items.iter().any(|i| i.1.starts_with("EarWire") || i.1.starts_with("HeadPin")), "{:?}", r.items);
+        assert!(r.cut_list.iter().any(|l| l.starts_with("Ear wires: cut 2 x")));
+        assert!(r.cut_list.iter().any(|l| l.contains("spiral head pin): cut 2 x")));
+        assert!(r.steps.iter().any(|s| s.contains("ear wires and spiral head pins")));
+        // A spiral is longer than a head pin's head.
+        let spiral = w.length_px(&w.build(&parts, None), &parts, None);
+        assert!(spiral > bought + 4.0 * PX_PER_MM, "{spiral} {bought}");
+        let dr = w.layout(&parts, None, WireView::Straight);
+        let b = dr.bounds().unwrap();
+        // The ear wire's hook rises about 13 mm above its loop (which is at y = 0).
+        assert!((b.1 / PX_PER_MM + 13.4).abs() < 1.0, "{}", b.1 / PX_PER_MM);
+        assert!(r.steps.iter().any(|s| s.contains("(6 pieces)")), "{:?}", r.steps);
+        // Figure-8s above each link.
+        w.connector = Connector::Figure8;
+        let r = w.report(&parts, None);
+        assert!(r.cut_list.iter().any(|l| l.starts_with("Figure-8 links: cut 4 x")), "{:?}", r.cut_list);
     }
 
     #[test]

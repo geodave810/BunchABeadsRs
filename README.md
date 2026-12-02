@@ -25,6 +25,7 @@ Ready-to-run downloads for Windows, Linux and macOS are on the [**Releases**](..
 - See the design as a circle, a straight strand (with zoom), or hanging between two hands.
 - Material list with length and wire to cut, an inventory with prices and a shopping list, and a one-page PDF design sheet.
 - **Wire Links:** wire-wrapped bead links (rosary-style chain) and earrings, with wire lengths, a cut list and step-by-step instructions.
+- **Wire Parts:** hand-made figure-8 links; S-hook, toggle and four kinds of hook clasp (plain, spiral, bead and double-wire) with figure-8, ring or spiral eyes; French ear wires and spiral head pins. Each comes with an animation of how to make it.
 - Opens bookmarks and settings from the 2013 program.
 - Runs on Windows, Linux and macOS, and in a web browser.
 
@@ -52,6 +53,8 @@ BunchABeadsRs/
 │           render.rs    fit-to-screen maths and the "Save Image" renderer
 │           settings.rs  BunchABeads.ini reading/writing, plus import of the 2013 BaBPro.ini
 │           wire.rs      Wire Links: wrapped/simple-loop bead links, wire maths, drawing, files
+│           wire_anim.rs Show Me How: step-by-step animations of making a loop or a part
+│           wire_parts.rs Wire Parts: hand-made figure-8s, clasps, ear wires, spiral head pins
 │           beadmaker.rs the Bead Maker: draws bead pictures (shapes, materials, lighting)
 │           memfs.rs     the web version's in-memory file store
 │           rng.rs       small random number generator
@@ -191,12 +194,19 @@ The app code was written for **eframe 0.31** but couldn't be compiled where it w
   - **Bracelet / Necklace** repeats a *link pattern* (up to 8 links, A-H) to the length you set, with the clasp chosen on the Options tab. **− Link / + Link** fine-tune it. **Earrings (pair)** hangs the links once from a French ear wire, optionally with the bottom link on a head pin.
   - **Automatic Pattern** makes a starting design from 2-3 beads in the chosen bead folder and colour scheme: bigger beads become focal beads with smaller accents either side (beads over 16 mm and pendants are left out). Press it again for another.
   - Each link is up to 8 beads on one piece of wire with a loop at each end. Pick a bead in the list on the left, then **+ Bead** on a link (press it again to put more beads on the same wire), or simply **double-click** the bead in the list or its preview. **Drag** a bead on a link to move it, also onto another link; click it to take it off. Links left empty are tidied away automatically. **How Wire Links works** at the top of the list explains it in four lines. **Up**, **Down**, **Copy** and **Delete** rearrange the links.
-  - Wire: metal (copper, brass, bronze, sterling, Argentium, fine silver, gold-filled, rose gold-filled, silver-plated, stainless), gauge 14-28 AWG and temper. Loops: **Wrapped** (wraps and extra wire to hold while wrapping) or **Simple**, with the loop size. Join: **Loop to loop** or **Jump rings** (size and gauge).
+  - Wire: metal (copper, brass, bronze, sterling, Argentium® Silver, fine silver, gold-filled, rose gold-filled, silver-plated, stainless), gauge 14-28 AWG and temper. Loops: **Wrapped** (wraps and extra wire to hold while wrapping) or **Simple**, with the loop size. Join: **Loop to loop** or **Jump rings** (size and gauge).
   - The drawing shows the real wire: loops, wraps, jump rings and the ear wire, with joined loops turned at right angles as they are in real chain. Chains can be shown **Straight** or **Hanging**.
   - The list beside it gives the finished length (or earring drop), the wire to buy, a **cut list** per link, jump rings, head pins (the smallest standard length that's long enough), ear wires and step-by-step instructions, with costs when the Inventory has prices. Wire supplies appear on the Inventory tab (wire is counted in inches).
+  - **Hand-made parts** from the Wire Parts tab: **Figure-8 links** as the join; a hand-made clasp instead of a bought one (an **S-hook**, a **toggle**, or a **plain, spiral, bead or double-wire hook** with a **figure-8, ring or spiral eye**, picked beside it; the bead hook uses the first bead of Link A); for earrings, **hand-made ear wires** and a **spiral** head pin. They are drawn in the design, their wire goes in the material list (per gauge: clasps use wire two sizes thicker), and the cut list and steps include them.
+  - **Show Me How…** (beside the loop settings) opens an animation of making the loop, using your wire, loop size and wraps: grip, bend, roll round the round-nose jaw, hook on the next link, wrap, cut and tuck (or trim, roll and open for a simple loop). **Play / Pause**, **< Step** and **Step >**, a slider to any moment, three speeds, and the list of steps to jump to one. Drag the line above the controls to give the picture or the step list more room.
   - **Undo / Redo** (Ctrl+Z / Ctrl+Y) and **Edit > History** cover Wire Links changes too, named like "Wire: bead added to Link B". One undo list is shared by both kinds of design, so steps undo in the order you made them, whichever tab you're on.
   - The design is kept in `WireDesign.txt` next to the settings file between runs; **Save Wire Design As…** / **Open Wire Design…** keep named designs (plain text, beads by name). **Save Image** and **Print / PDF** work as on the other tabs.
   - Wire maths: a loop uses π × (loop size + wire) of wire; each wrap uses π × 2 wires; two hooked loops overlap by two wire thicknesses.
+- **Wire Parts tab:** the component library. Pick a part on the left to see it drawn, set its size (figure-8 loop size, S-hook and hook length, toggle ring size (the bar follows it), eye size, spiral size and turns), and read the wire to cut and how to make it.
+  - **Show Me How…** animates making it: the wire is bent along its shape a step at a time, with the round-nose jaw drawn the size of the curve being made, the chain-nose pliers holding the work, and the cutters trimming the end.
+  - **Use in Wire Links** puts it in the design (as the join, the clasp, the ear wires or the bottom of the earrings).
+  - The wrapped and simple loops are listed too, with their own Show Me How.
+  - Every part is described once, as the path of its wire in the order it's bent; the drawing, the wire length, the steps and the animation all come from that.
 - **Save Image** buttons on the Circular, Linear, Arc, Bookmarks and Wire Links tabs. **Help > About**.
 - **Bead colours, worked out automatically:** when the Beads folder loads, each photo is analysed in the background (a spinner shows while it runs). It ignores shiny highlights and shadow edges, so a red bead counts as red even with a white glint on it.
   - Every bead in the list gets a colour swatch.
@@ -275,20 +285,78 @@ The same program runs in a web browser (as WebAssembly), with no install.
 - **Folders** are built in and can't be changed.
 - **Tablets and phones:** everything is drawn smaller to fit the screen (down to 60%), and on phones the page also scrolls. **Options > Screen Size** picks a fixed size instead (60% to 150%); this works in the desktop program too.
 
+**Try it on your own computer first:**
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk
+cd beads-app          # from the project folder (the one with Cargo.toml)
+trunk serve --open
+```
+The first build takes a few minutes. Trunk opens the page at `http://127.0.0.1:8080` and rebuilds it whenever you change the code. Run Trunk from the `beads-app` folder, because that's where `index.html` is. `trunk build --release` puts the finished site in `beads-app\dist`.
+
+**Put it on your own web site:**
+1. In `beads-app`, run `trunk build --release --public-url ./`
+2. Upload everything inside `beads-app\dist` (including the `web-samples` folder and the `.htaccess` file) to a new folder on the site, for example `bab-app`.
+3. Link to it from any page: `<a href="bab-app/">Try Bunch-a-Beads in your browser</a>`
+
+If the page stays on "Loading…", the server is probably not sending `.wasm` files as `application/wasm`. The included `.htaccess` fixes that on Apache servers; on others, ask the host to add that file type.
+
+**Publish it on GitHub Pages:**
+1. On github.com open your repository's **Settings > Pages** and set **Source** to **GitHub Actions** (one time).
+2. Push a version tag (as in *Publishing on GitHub*), or open **Actions > Web version > Run workflow**.
+3. A few minutes later the page is at `https://<your-name>.github.io/<repository>/`.
+
+## Next steps (roughly in order)
+1. Move to the newest eframe.
+2. **Android version.**
+
 ## Bead image rules (unchanged from 2013)
 Beads are PNGs with transparency at **300 dpi**, so 1 mm = 11.81 px. A 4 mm bead is 47 px and a 6 mm bead is 71 px. The formula gives 94.5 px for 8 mm; the 2013 photos use 95. The program measures every PNG, so the exact number never matters. Non-symmetrical beads (teardrops) can have a `.txt` file with the same name, holding BeadGuide offsets.
-## Support This Project ☕
 
-This project is released as open source and free to use.
+## Publishing on GitHub
+Everything needed is already in the project:
+- **`LICENSE`:** the MIT license (free to use, copy and change, with your copyright notice kept). To use another license, such as GPL, replace this file and change `license` in `Cargo.toml`.
+- **`.github/workflows/build.yml`:** every time you push, GitHub builds and tests the program on Windows, Linux and macOS, and checks that the web version still compiles. When you push a version tag, it also makes a **Release** with a download for each system.
+- **`.github/workflows/web.yml`:** publishes the web version on GitHub Pages, only when you start it by hand (see *Web version*).
+- **The program icon** is the original 2013 "BaB" icon (`beads-app/assets/icon.png` and `icon.ico`), built into the program.
 
-If you find it useful and would like to support continued development,
-documentation, and future improvements, you can:
+**The first time:**
+1. Install Git for Windows (git-scm.com) if `git --version` doesn't work, then tell Git who you are:
+   ```powershell
+   git config --global user.name "David Bunch"
+   git config --global user.email "you@example.com"
+   ```
+2. On github.com, create a new **empty** repository (for example `BunchABeads`). Don't let it add a README, license or .gitignore.
+3. In the project folder (the one with `Cargo.toml`):
+   ```powershell
+   git init
+   git add .
+   git commit -m "Bunch-a-Beads 0.17.0"
+   git branch -M main
+   git remote add origin https://github.com/<your-name>/BunchABeads.git
+   git push -u origin main
+   ```
+   The first push asks you to sign in to GitHub in the browser.
+4. Watch the **Actions** tab: the first build takes about 10-15 minutes. Green ticks mean Windows, Linux and macOS all built and passed the tests.
 
-☕ **Buy me a coffee:** <https://buymeacoffee.com/geodave>
+**Publishing a version with downloads:**
+1. Check `version` in `Cargo.toml` (e.g. `0.17.0`), and commit and push any changes.
+2. Tag it with the same number and push the tag:
+   ```powershell
+   git tag v0.17.0
+   git push origin v0.17.0
+   ```
+3. About 15 minutes later the **Releases** page has `BunchABeads-windows.zip`, `BunchABeads-linux.tar.gz` and `BunchABeads-macos.tar.gz`. Each holds the program, the README, the license and a `BAB_library` folder with the sample beads, clasps, crimps, pendants and designs. On first run, choose `BAB_library` as the Main Folder (Bead & Clasp Folders tab).
+4. Optionally edit the release on GitHub to add a description or screenshots.
+
 **Notes for users of each system:**
 - **Windows:** the program isn't signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info > Run anyway**.
 - **macOS:** the download is for Apple Silicon Macs (M1 and newer). The program isn't signed by Apple, so the first time, right-click it and choose **Open**, or allow it under **System Settings > Privacy & Security**.
 - **Linux:** built on Ubuntu; it runs on recent Ubuntu, Mint, Debian and similar. Make it runnable with `chmod +x BunchABeads` if needed.
+
+## Trademarks
+
+Argentium® is a registered trademark of Argentium International Limited, used here only to name the wire alloy. Other names of materials and products belong to their owners. Bunch-a-Beads is not connected with or endorsed by any of them.
 
 ## Support This Project ☕
 

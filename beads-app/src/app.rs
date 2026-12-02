@@ -21,6 +21,9 @@ use beads_core::wire::{
     self, gauge_mm, link_letter, Connector, LoopStyle, Metal, Temper, WireDesign, WireDrawing, WireLink, WireMode,
     WireStroke, WireView, GAUGE_CHOICES, MAX_BEADS_PER_LINK, MAX_LINKS,
 };
+use beads_core::wire::{ClaspKind, EarWireKind, EyeKind, HeadPinKind};
+use beads_core::wire_anim::{Anim, AnimFrame, LoopAnimation, PathAnimation};
+use beads_core::wire_parts::PartKind;
 use beads_core::{
     Background, BeadCatalog, ClaspInfo, Design, DesignMode, Parts, Pattern, Placed, Rng, Settings, MAX_PATTERNS,
     PATTERN_SIZE,
@@ -80,9 +83,10 @@ enum Tab {
     Bookmarks,
     BeadMaker,
     Wire,
+    WireParts,
 }
 
-const TABS: [(Tab, &str); 13] = [
+const TABS: [(Tab, &str); 14] = [
     (Tab::Main, "Main"),
     (Tab::EditPatterns, "Edit Patterns"),
     (Tab::Circular, "Circular Design"),
@@ -96,7 +100,31 @@ const TABS: [(Tab, &str); 13] = [
     (Tab::Bookmarks, "Bookmarks"),
     (Tab::BeadMaker, "Bead Maker"),
     (Tab::Wire, "Wire Links"),
+    (Tab::WireParts, "Wire Parts"),
 ];
+
+/// What the Show Me How window shows: making a loop, or a Wire Parts component.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AnimSource {
+    Loop(LoopStyle),
+    Part(PartKind),
+}
+
+/// The Wire Parts tab's list: every component (in its groups), then the two loops.
+fn parts_list() -> Vec<AnimSource> {
+    let mut v: Vec<AnimSource> = PartKind::ALL.into_iter().map(AnimSource::Part).collect();
+    v.push(AnimSource::Loop(LoopStyle::Wrapped));
+    v.push(AnimSource::Loop(LoopStyle::Simple));
+    v
+}
+
+/// The heading an entry of the Wire Parts list is under.
+fn source_group(src: AnimSource) -> &'static str {
+    match src {
+        AnimSource::Part(k) => k.group(),
+        AnimSource::Loop(_) => "Loops (every link)",
+    }
+}
 
 /// The folders listed on the "Bead & Clasp Folders" tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -391,6 +419,16 @@ pub struct BeadApp {
     /// the ends are, as a fraction of the length.
     wire_hanging: bool,
     wire_spread: f64,
+    /// "Show Me How" animation window: open, which loop, where in it (seconds),
+    /// playing, speed, and the animation built for the current wire settings.
+    anim_open: bool,
+    anim_source: AnimSource,
+    anim_t: f64,
+    anim_playing: bool,
+    anim_speed: f64,
+    anim_cache: Option<(String, Anim, (f64, f64, f64, f64))>,
+    /// Wire Parts tab: the entry chosen in its list (index into `parts_list()`).
+    parts_selected: usize,
 }
 
 impl BeadApp {
@@ -509,6 +547,13 @@ impl BeadApp {
             wire_selected: 0,
             wire_hanging: false,
             wire_spread: 0.55,
+            anim_open: false,
+            anim_source: AnimSource::Loop(LoopStyle::Wrapped),
+            anim_t: 0.0,
+            anim_playing: false,
+            anim_speed: 1.0,
+            anim_cache: None,
+            parts_selected: 0,
         };
         app.guess_missing_folders();
         app.load_beads();
@@ -4876,7 +4921,7 @@ impl BeadApp {
             "Wire Links  -  {} ga {} {}, {} loops  -  {date}",
             self.wire.gauge,
             self.wire.temper.label(),
-            self.wire.metal.label().to_lowercase(),
+            self.wire.metal.in_text(),
             self.wire.loop_style.label()
         );
         let pdf = beads_core::pdf::design_sheet(name, &subtitle, &jpeg, canvas.width, canvas.height, &lines);
@@ -4939,10 +4984,28 @@ impl BeadApp {
                         .clasp
                         .and_then(|c| self.clasps.get(c))
                         .map_or("none chosen".to_string(), |c| c.name.clone());
-                    let _ = ui
-                        .checkbox(&mut self.wire.use_clasp, "Clasp:")
-                        .on_hover_text("Choose the clasp on the Options tab");
-                    ui.label(clasp_name);
+                    let _ = ui.checkbox(&mut self.wire.use_clasp, "Clasp:").on_hover_text(
+                        "A bought clasp (chosen on the Options tab) or a hand-made one (Wire Parts tab)",
+                    );
+                    egui::ComboBox::from_id_salt("wire_clasp_kind")
+                        .selected_text(self.wire.clasp_kind.label())
+                        .show_ui(ui, |ui| {
+                            for k in ClaspKind::ALL {
+                                ui.selectable_value(&mut self.wire.clasp_kind, k, k.label());
+                            }
+                        });
+                    if self.wire.clasp_kind == ClaspKind::Bought {
+                        ui.label(clasp_name);
+                    }
+                    if self.wire.clasp_kind.hook().is_some() {
+                        egui::ComboBox::from_id_salt("wire_eye_kind")
+                            .selected_text(self.wire.eye_kind.label())
+                            .show_ui(ui, |ui| {
+                                for e in EyeKind::ALL {
+                                    ui.selectable_value(&mut self.wire.eye_kind, e, e.label());
+                                }
+                            });
+                    }
                     ui.separator();
                     ui.radio_value(&mut self.wire_hanging, false, "Straight");
                     ui.radio_value(&mut self.wire_hanging, true, "Hanging");
@@ -4958,6 +5021,14 @@ impl BeadApp {
                     let _ = ui
                         .checkbox(&mut self.wire.headpin, "Bottom link on a head pin")
                         .on_hover_text("The last link has one loop, at the top, and a head pin at the bottom");
+                    if self.wire.headpin {
+                        ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Bought, "bought");
+                        ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Spiral, "spiral (hand-made)");
+                    }
+                    ui.separator();
+                    ui.label("Ear wires:");
+                    ui.radio_value(&mut self.wire.ear_wires, EarWireKind::Bought, "bought");
+                    ui.radio_value(&mut self.wire.ear_wires, EarWireKind::Handmade, "hand-made");
                 }
             }
         });
@@ -5004,10 +5075,23 @@ impl BeadApp {
                 )
                 .on_hover_text("Extra wire per wrapped loop to hold while wrapping (trimmed off afterwards)");
             }
+            if ui
+                .add(colour_button("Show Me How…", AUTO_GOLD))
+                .on_hover_text("Watch how this loop is made, step by step")
+                .clicked()
+            {
+                self.anim_open = true;
+                self.anim_source = AnimSource::Loop(self.wire.loop_style);
+                self.anim_t = 0.0;
+                self.anim_playing = true;
+            }
             ui.separator();
             ui.label("Join:");
             ui.radio_value(&mut self.wire.connector, Connector::Direct, "Loop to loop");
             ui.radio_value(&mut self.wire.connector, Connector::JumpRing, "Jump rings");
+            let _ = ui
+                .radio_value(&mut self.wire.connector, Connector::Figure8, "Figure-8 links")
+                .on_hover_text("Hand-made figure-8 links between the links (size on the Wire Parts tab)");
             if self.wire.connector == Connector::JumpRing {
                 ui.add(
                     egui::DragValue::new(&mut self.wire.ring_mm)
@@ -5156,13 +5240,19 @@ impl BeadApp {
             Some(true) => self.wire_print(&ctx, &dr, pdf_lines),
             None => {}
         }
+        self.wire_frame_end(&ctx, before, wire_label);
+    }
+
+    /// End of a frame on the Wire Links or Wire Parts tab: an undo step for any
+    /// change to the wire design, the autosave, and the Show Me How window.
+    fn wire_frame_end(&mut self, ctx: &egui::Context, before: WireDesign, wire_label: Option<String>) {
         if self.wire != before {
             self.wire_unsaved = true;
             // One undo step per change; a drag (e.g. the length) is one step.
             let label = wire_label.unwrap_or_else(|| self.wire.describe_change(&before));
             let dragging = ctx.dragged_id().is_some();
             self.push_wire_undo(before, label, dragging);
-        } else if !ctx.input(|i| i.pointer.any_down()) && self.tab == Tab::Wire {
+        } else if !ctx.input(|i| i.pointer.any_down()) {
             // A finished drag: the next drag of the same control is a new step.
             if self.merge_label.as_deref().is_some_and(|l| l.starts_with("Wire:")) {
                 self.merge_label = None;
@@ -5171,6 +5261,498 @@ impl BeadApp {
         // Written once a drag or click has finished, not on every frame of it.
         if self.wire_unsaved && !ctx.input(|i| i.pointer.any_down()) {
             self.save_wire_autosave();
+        }
+        if self.anim_open {
+            self.wire_anim_window(ctx);
+        }
+    }
+
+    /// Wire Parts: the hand-made components (and the two loops), each with its
+    /// size, the wire to cut, a drawing, the steps, Show Me How, and a button
+    /// to use it in the Wire Links design.
+    fn wire_parts_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let before = self.wire.clone();
+        let mut wire_label: Option<String> = None;
+        let mut show_me = false;
+        let list = parts_list();
+        self.parts_selected = self.parts_selected.min(list.len() - 1);
+        let source = list[self.parts_selected];
+        ui.horizontal_top(|ui| {
+            // The list.
+            ui.vertical(|ui| {
+                ui.set_width(230.0);
+                ui.label(RichText::new("Wire Parts").strong().size(16.0));
+                ui.label(
+                    RichText::new("Hand-made pieces, sized for the wire chosen on the Wire Links tab.").small(),
+                );
+                ui.add_space(6.0);
+                let mut group = "";
+                for (i, src) in list.iter().enumerate() {
+                    if source_group(*src) != group {
+                        group = source_group(*src);
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(group).small().strong());
+                    }
+                    if ui.selectable_label(self.parts_selected == i, source_name(*src)).clicked() {
+                        self.parts_selected = i;
+                    }
+                }
+            });
+            ui.separator();
+            // The chosen part.
+            ui.vertical(|ui| {
+                ui.label(RichText::new(source_name(source)).strong().size(18.0));
+                let (frame, captions, info) = match source {
+                    AnimSource::Part(kind) => {
+                        ui.label(kind.about());
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| self.part_size_controls(ui, kind));
+                        let p = self.wire.part_in(kind, &self.catalog);
+                        let anim = PathAnimation::new(&p, self.wire.metal);
+                        let info = match kind {
+                            PartKind::SpiralHeadPin => format!(
+                                "{} ga ({:.2} mm) wire. The spiral takes {:.2} in ({:.0} mm); add the beads and the loop at the top.",
+                                p.gauge,
+                                p.d(),
+                                p.wire_mm() / 25.4,
+                                p.wire_mm()
+                            ),
+                            _ => format!(
+                                "{} ga ({:.2} mm) wire. Cut {:.2} in ({:.0} mm) for each; it is {:.0} mm long when made.",
+                                p.gauge,
+                                p.d(),
+                                p.wire_mm() / 25.4,
+                                p.wire_mm(),
+                                p.extent()
+                            ),
+                        };
+                        let caps = p.steps().into_iter().map(|s| s.caption).collect::<Vec<_>>();
+                        (anim.finished(), caps, info)
+                    }
+                    AnimSource::Loop(style) => {
+                        ui.label(
+                            "Made at both ends of every link on the Wire Links tab. Its size, the wraps and the wire are set there.",
+                        );
+                        let anim = LoopAnimation::new(&self.wire, style);
+                        let caps = anim.steps.iter().map(|s| s.caption.clone()).collect::<Vec<_>>();
+                        let info = format!(
+                            "Each loop takes about {:.2} in ({:.0} mm) of wire.",
+                            self.wire.loop_wire_mm() / 25.4,
+                            self.wire.loop_wire_mm()
+                        );
+                        (anim.frame(anim.duration()), caps, info)
+                    }
+                };
+                ui.label(info);
+                ui.add_space(4.0);
+
+                // The finished piece.
+                let size = Vec2::new(ui.available_width().min(560.0), 260.0);
+                let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+                let area = resp.rect;
+                painter.rect_filled(area, 6.0, Color32::WHITE);
+                if let Some(fit) = anim_frame_bounds(&frame)
+                    .and_then(|b| Fit::for_box(b, area.width() as f64, area.height() as f64, 18.0))
+                {
+                    paint_anim_frame(&painter, area, &frame, fit);
+                }
+                ui.add_space(4.0);
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(colour_button("Show Me How…", AUTO_GOLD))
+                        .on_hover_text("Watch it being made, step by step")
+                        .clicked()
+                    {
+                        show_me = true;
+                    }
+                    if let AnimSource::Part(kind) = source {
+                        let w = &self.wire;
+                        let (label, used) = match kind {
+                            PartKind::Figure8 => ("Use between the links", w.connector == Connector::Figure8),
+                            PartKind::EarWire => ("Use for earrings", w.ear_wires == EarWireKind::Handmade),
+                            PartKind::SpiralHeadPin => (
+                                "Use at the bottom of earrings",
+                                w.headpin && w.headpin_kind == HeadPinKind::Spiral,
+                            ),
+                            k => match (ClaspKind::using(k), EyeKind::of(k)) {
+                                (Some(c), _) => (
+                                    if c == ClaspKind::Toggle { "Use the toggle as the clasp" } else { "Use as the clasp" },
+                                    w.use_clasp && w.clasp_kind == c,
+                                ),
+                                (None, Some(e)) => (
+                                    "Use as the eye of the hook clasp",
+                                    w.use_clasp && w.clasp_kind.hook().is_some() && w.eye_kind == e,
+                                ),
+                                _ => ("", true),
+                            },
+                        };
+                        if used {
+                            ui.label(RichText::new("In your Wire Links design").color(Color32::from_rgb(40, 130, 60)));
+                        } else if ui.add(colour_button(label, PATTERN_BLUE)).clicked() {
+                            let w = &mut self.wire;
+                            match kind {
+                                PartKind::Figure8 => w.connector = Connector::Figure8,
+                                PartKind::EarWire => {
+                                    w.mode = WireMode::Earrings;
+                                    w.ear_wires = EarWireKind::Handmade;
+                                }
+                                PartKind::SpiralHeadPin => {
+                                    w.mode = WireMode::Earrings;
+                                    w.headpin = true;
+                                    w.headpin_kind = HeadPinKind::Spiral;
+                                }
+                                k => {
+                                    w.mode = WireMode::Chain;
+                                    w.use_clasp = true;
+                                    if let Some(c) = ClaspKind::using(k) {
+                                        w.clasp_kind = c;
+                                    }
+                                    if let Some(e) = EyeKind::of(k) {
+                                        w.eye_kind = e;
+                                        if w.clasp_kind.hook().is_none() {
+                                            w.clasp_kind = ClaspKind::HookEye;
+                                        }
+                                    }
+                                }
+                            }
+                            wire_label = Some(format!("Wire: use the {}", kind.label()));
+                            self.status = format!("{} is now in your Wire Links design.", kind.label());
+                        }
+                    }
+                });
+
+                // How to make it.
+                ui.separator();
+                ui.label(RichText::new("How to make it").strong());
+                egui::ScrollArea::vertical().id_salt("part_steps").show(ui, |ui| {
+                    for (i, c) in captions.iter().enumerate() {
+                        ui.label(format!("{}. {}", i + 1, c));
+                    }
+                });
+            });
+        });
+        if show_me {
+            self.anim_source = source;
+            self.anim_open = true;
+            self.anim_t = 0.0;
+            self.anim_playing = true;
+        }
+        self.wire_frame_end(&ctx, before, wire_label);
+    }
+
+    /// The size settings for one Wire Parts component.
+    fn part_size_controls(&mut self, ui: &mut egui::Ui, kind: PartKind) {
+        let w = &mut self.wire;
+        match kind {
+            PartKind::Figure8 => {
+                ui.label("Loops:");
+                ui.add(
+                    egui::DragValue::new(&mut w.figure8_mm)
+                        .range(1.5..=12.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm inside"),
+                );
+            }
+            PartKind::SHook => {
+                ui.label("Length:");
+                ui.add(
+                    egui::DragValue::new(&mut w.shook_mm)
+                        .range(8.0..=40.0)
+                        .speed(0.2)
+                        .fixed_decimals(0)
+                        .suffix(" mm"),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Made from {} ga wire, two sizes thicker than the links.",
+                        w.clasp_gauge()
+                    ))
+                    .small(),
+                );
+            }
+            PartKind::Hook => {
+                ui.label("Length:");
+                ui.add(
+                    egui::DragValue::new(&mut w.hook_mm)
+                        .range(10.0..=40.0)
+                        .speed(0.2)
+                        .fixed_decimals(0)
+                        .suffix(" mm"),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Made from {} ga wire. It catches the eye chosen on the Wire Links tab ({}, {:.1} mm inside).",
+                        w.clasp_gauge(),
+                        w.eye_kind.label().to_lowercase(),
+                        w.eye_mm
+                    ))
+                    .small(),
+                );
+            }
+            PartKind::SpiralHook | PartKind::BeadHook | PartKind::DoubleHook => {
+                ui.label("Length:");
+                ui.add(
+                    egui::DragValue::new(&mut w.hook_mm)
+                        .range(10.0..=40.0)
+                        .speed(0.2)
+                        .fixed_decimals(0)
+                        .suffix(" mm"),
+                );
+                let note = match kind {
+                    PartKind::BeadHook => "The bead is the first bead of Link A; the hook grows to fit it.".to_string(),
+                    PartKind::DoubleHook => "Folded double, so it takes about twice the wire.".to_string(),
+                    _ => String::new(),
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "Made from {} ga wire. Shares its length with the other hooks. {note}",
+                        w.clasp_gauge()
+                    ))
+                    .small(),
+                );
+            }
+            PartKind::ToggleBar | PartKind::ToggleRing => {
+                ui.label("Ring:");
+                ui.add(
+                    egui::DragValue::new(&mut w.toggle_mm)
+                        .range(6.0..=30.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm inside"),
+                );
+                let bar = w.part(PartKind::ToggleBar);
+                ui.label(
+                    RichText::new(format!(
+                        "The bar is {:.0} mm long, so it can't slip through. {} ga wire.",
+                        bar.size,
+                        w.clasp_gauge()
+                    ))
+                    .small(),
+                );
+            }
+            PartKind::RingEye | PartKind::SpiralEye => {
+                ui.label("Eye:");
+                ui.add(
+                    egui::DragValue::new(&mut w.eye_mm)
+                        .range(3.0..=15.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm inside"),
+                );
+                ui.label(RichText::new(format!("All eyes share this size. {} ga wire.", w.clasp_gauge())).small());
+            }
+            PartKind::EarWire => {
+                ui.label(
+                    RichText::new(format!(
+                        "A set shape, about 22 mm tall, in {} ga wire.",
+                        beads_core::wire::EAR_WIRE_GAUGE
+                    ))
+                    .small(),
+                );
+            }
+            PartKind::SpiralHeadPin => {
+                ui.label("Spiral:");
+                ui.add(
+                    egui::DragValue::new(&mut w.spiral_mm)
+                        .range(3.0..=20.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" mm across"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut w.spiral_turns)
+                        .range(1.0..=6.0)
+                        .speed(0.05)
+                        .fixed_decimals(1)
+                        .suffix(" turns"),
+                );
+            }
+        }
+    }
+
+    /// The "Show Me How" window: the loop being made, with Play / Pause, steps
+    /// back and forward, a slider to any moment, and the speed.
+    fn wire_anim_window(&mut self, ctx: &egui::Context) {
+        // Rebuild the animation only when the wire settings it uses change.
+        let w = &self.wire;
+        let key = format!(
+            "{:?} {} {} {} {:?} {} {} {} {} {} {} {} {:?}",
+            self.anim_source,
+            w.gauge,
+            w.loop_mm,
+            w.wraps,
+            w.metal,
+            w.figure8_mm,
+            w.shook_mm,
+            w.hook_mm,
+            w.spiral_mm,
+            w.spiral_turns,
+            w.eye_mm,
+            w.toggle_mm,
+            w.hook_bead()
+        );
+        let stale = match &self.anim_cache {
+            Some(c) => c.0 != key,
+            None => true,
+        };
+        if stale {
+            let anim = match self.anim_source {
+                AnimSource::Loop(style) => Anim::Loop(LoopAnimation::new(w, style)),
+                AnimSource::Part(kind) => Anim::Part(PathAnimation::new(&w.part_in(kind, &self.catalog), w.metal)),
+            };
+            let bounds = anim.bounds();
+            self.anim_cache = Some((key, anim, bounds));
+        }
+        let Some((_, anim, bounds)) = self.anim_cache.clone() else {
+            return;
+        };
+        let total = anim.duration();
+        if self.anim_playing {
+            let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
+            self.anim_t += dt * self.anim_speed;
+            if self.anim_t >= total {
+                self.anim_t = total;
+                self.anim_playing = false;
+            }
+            ctx.request_repaint();
+        }
+        self.anim_t = self.anim_t.clamp(0.0, total);
+
+        let title = match self.anim_source {
+            AnimSource::Loop(LoopStyle::Wrapped) => "Show Me How: a wrapped loop".to_string(),
+            AnimSource::Loop(LoopStyle::Simple) => "Show Me How: a simple loop".to_string(),
+            AnimSource::Part(kind) => format!("Show Me How: {}", kind.label()),
+        };
+        let captions = anim.captions();
+        let mut open = true;
+        egui::Window::new(title)
+            .id(egui::Id::new("wire_anim_window"))
+            .open(&mut open)
+            .default_size([560.0, 760.0])
+            .resizable(true)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let src = self.anim_source;
+                ui.horizontal(|ui| match src {
+                    AnimSource::Loop(style) => {
+                        let mut chosen = style;
+                        ui.radio_value(&mut chosen, LoopStyle::Wrapped, "Wrapped loop");
+                        ui.radio_value(&mut chosen, LoopStyle::Simple, "Simple loop");
+                        if chosen != style {
+                            self.anim_source = AnimSource::Loop(chosen);
+                            self.anim_t = 0.0;
+                            self.anim_playing = true;
+                        }
+                        ui.label(
+                            RichText::new("Uses the wire, loop size and wraps set on the Wire Links tab.").small(),
+                        );
+                    }
+                    AnimSource::Part(_) => {
+                        ui.label(RichText::new("Uses the sizes set on the Wire Parts tab.").small());
+                    }
+                });
+
+                let frame = anim.frame(self.anim_t);
+                let step = frame.step.min(captions.len().saturating_sub(1));
+
+                // The caption, controls and every step, in a bottom section with
+                // a drag handle: it starts tall enough to show all the steps.
+                let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+                egui::TopBottomPanel::bottom("anim_bottom")
+                    .resizable(true)
+                    .min_height(120.0)
+                    .default_height(150.0 + row * 1.25 * captions.len() as f32)
+                    .show_inside(ui, |ui| {
+                        // What is happening now.
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "Step {} of {}: {}",
+                                step + 1,
+                                captions.len(),
+                                captions.get(step).map_or("", |s| s.as_str())
+                            ))
+                            .size(15.0)
+                            .strong(),
+                        );
+                        ui.add_space(4.0);
+
+                        // Controls.
+                        ui.horizontal(|ui| {
+                            if ui.button("Restart").clicked() {
+                                self.anim_t = 0.0;
+                                self.anim_playing = true;
+                            }
+                            if ui
+                                .button("< Step")
+                                .on_hover_text("Back to the start of this step, or the one before")
+                                .clicked()
+                            {
+                                self.anim_t = anim.prev_step_time(self.anim_t);
+                                self.anim_playing = false;
+                            }
+                            let play = if self.anim_playing { "Pause" } else { "Play" };
+                            if ui.add(colour_button(play, AUTO_GOLD)).clicked() {
+                                if !self.anim_playing && self.anim_t >= total {
+                                    self.anim_t = 0.0; // play again from the start
+                                }
+                                self.anim_playing = !self.anim_playing;
+                            }
+                            if ui
+                                .button("Step >")
+                                .on_hover_text("On to the start of the next step")
+                                .clicked()
+                            {
+                                self.anim_t = anim.next_step_time(self.anim_t);
+                                self.anim_playing = false;
+                            }
+                            ui.separator();
+                            ui.label("Speed:");
+                            for (label, v) in [("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0)] {
+                                ui.radio_value(&mut self.anim_speed, v, label);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(120.0);
+                            let r = ui.add(egui::Slider::new(&mut self.anim_t, 0.0..=total).show_value(false));
+                            if r.dragged() || r.changed() {
+                                self.anim_playing = false;
+                            }
+                            ui.label(format!("{:.0} / {:.0} s", self.anim_t, total));
+                        });
+
+                        // Every step, to jump straight to one.
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .id_salt("anim_steps")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for (i, c) in captions.iter().enumerate() {
+                                    if ui.selectable_label(i == step, format!("{}. {}", i + 1, c)).clicked() {
+                                        self.anim_t = anim.step_start(i);
+                                        self.anim_playing = false;
+                                    }
+                                }
+                            });
+                    });
+
+                // The picture fills the rest.
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    let size = Vec2::new(ui.available_width(), ui.available_height().max(120.0));
+                    let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+                    let area = resp.rect;
+                    painter.rect_filled(area, 6.0, Color32::WHITE);
+                    if let Some(fit) = Fit::for_box(bounds, area.width() as f64, area.height() as f64, 14.0) {
+                        paint_anim_frame(&painter, area, &frame, fit);
+                    }
+                });
+            });
+        if !open {
+            self.anim_open = false;
+            self.anim_playing = false;
         }
     }
 
@@ -5480,6 +6062,7 @@ impl eframe::App for BeadApp {
             Tab::Arc => self.arc_tab(ui, &mut actions),
             Tab::BeadMaker => self.bead_maker_tab(ui, &mut actions),
             Tab::Wire => self.wire_tab(ui),
+            Tab::WireParts => self.wire_parts_tab(ui),
         };
         // Very small screens (phones): scroll around the page instead of squeezing it.
         let screen = ctx.screen_rect().size();
@@ -5974,4 +6557,62 @@ fn paint_strokes(painter: &egui::Painter, area: Rect, strokes: &[WireStroke], fi
             painter.add(egui::Shape::line(pts, stroke));
         }
     }
+}
+
+/// One frame of a "Show Me How" animation: wire behind, the bead, the
+/// see-through pliers, then the wire in front.
+fn paint_anim_frame(painter: &egui::Painter, area: Rect, f: &AnimFrame, fit: Fit) {
+    let at = |x: f64, y: f64| {
+        let (x, y) = fit.apply(x, y);
+        area.min + Vec2::new(x as f32, y as f32)
+    };
+    paint_strokes(painter, area, &f.back, fit);
+    if let Some(b) = f.bead {
+        let c = at(b.x, b.y);
+        let r = (b.r * fit.scale) as f32;
+        painter.circle_filled(c, r, Color32::from_rgb(b.rgb[0], b.rgb[1], b.rgb[2]));
+        painter.circle_filled(
+            c + Vec2::new(-0.35 * r, -0.45 * r),
+            0.22 * r,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+        );
+    }
+    for t in &f.tools {
+        let pts: Vec<Pos2> = t.points.iter().map(|&(x, y)| at(x, y)).collect();
+        painter.add(egui::Shape::convex_polygon(
+            pts,
+            Color32::from_rgba_unmultiplied(t.fill[0], t.fill[1], t.fill[2], t.fill[3]),
+            Stroke::new(1.0_f32, Color32::from_rgb(t.stroke[0], t.stroke[1], t.stroke[2])),
+        ));
+    }
+    paint_strokes(painter, area, &f.front, fit);
+}
+
+/// The name of an entry on the Wire Parts tab.
+fn source_name(src: AnimSource) -> String {
+    match src {
+        AnimSource::Part(k) => k.label().to_string(),
+        AnimSource::Loop(LoopStyle::Wrapped) => "Wrapped loop".into(),
+        AnimSource::Loop(LoopStyle::Simple) => "Simple loop".into(),
+    }
+}
+
+/// What one animation frame covers, px (to fit a drawing of it).
+fn anim_frame_bounds(f: &AnimFrame) -> Option<(f64, f64, f64, f64)> {
+    let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for st in f.back.iter().chain(&f.front) {
+        let r = st.width / 2.0;
+        for &(x, y) in &st.points {
+            b = (b.0.min(x - r), b.1.min(y - r), b.2.max(x + r), b.3.max(y + r));
+        }
+    }
+    if let Some(bd) = f.bead {
+        b = (
+            b.0.min(bd.x - bd.r),
+            b.1.min(bd.y - bd.r),
+            b.2.max(bd.x + bd.r),
+            b.3.max(bd.y + bd.r),
+        );
+    }
+    (b.2 > b.0 && b.3 > b.1).then_some(b)
 }
