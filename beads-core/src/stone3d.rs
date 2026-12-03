@@ -34,6 +34,9 @@ pub struct StoneMesh {
     pub tris: Vec<([usize; 3], bool)>,
     /// The colour of the back and the edge.
     pub side_rgb: [u8; 3],
+    /// Plain triangles from this one on are this colour instead (a ring
+    /// mandrel added to the stone's mesh).
+    pub other: Option<(usize, [u8; 3])>,
 }
 
 /// The finished piece in 3D.
@@ -43,11 +46,17 @@ pub struct Scene3d {
     pub tubes: Vec<Tube>,
     /// The necklace's centre bead (split bail): centre, radius, colour.
     pub bead: Option<([f64; 3], f64, [u8; 3])>,
+    /// More round beads (beaded bangles and cuffs): centre, radius, colour.
+    pub beads: Vec<([f64; 3], f64, [u8; 3])>,
     /// The point it turns round.
     pub centre: [f64; 3],
     /// The stone's half-sizes and the height of the middle of its edge: an
     /// egg shape round it says which way the stone faces at any point.
     pub shell: [f64; 4],
+    /// A fixed size to fit the view to (an animation keeps one size).
+    pub fit_radius: Option<f64>,
+    /// No stone to draw around: everything is simply drawn farthest first.
+    pub depth_only: bool,
 }
 
 /// One thing to draw, in view coordinates (mm, x right, y down).
@@ -69,6 +78,11 @@ pub enum Item3d {
         edge: [u8; 3],
         body: [u8; 3],
         light: [u8; 3],
+        /// When not empty: the dark edge runs the whole piece, and the body
+        /// and highlight follow these points instead, reaching half a wire
+        /// into the pieces either side (so whichever is drawn later covers
+        /// the join). Used where wires lie side by side (rings).
+        ext: Vec<(f64, f64)>,
     },
     /// A round bead.
     Ball { c: (f64, f64), r: f64, rgb: [u8; 3] },
@@ -82,13 +96,13 @@ pub struct View3d {
     pub pitch: f64,
 }
 
-pub(super) fn norm3(v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn norm3(v: [f64; 3]) -> [f64; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
 /// The stone's shape in 3D: outline, edge height, dome height.
-struct Body {
+pub(crate) struct Body {
     outline: Vec<(f64, f64)>,
     edge: f64,
     top: f64,
@@ -96,7 +110,7 @@ struct Body {
 }
 
 impl Body {
-    fn new(w: &StoneWrap) -> Self {
+    pub(crate) fn new(w: &StoneWrap) -> Self {
         let t = w.thick_mm.clamp(1.0, 20.0);
         let (sw, sh) = (w.width_mm.clamp(8.0, 80.0), w.height_mm.clamp(8.0, 80.0));
         Body {
@@ -107,7 +121,7 @@ impl Body {
         }
     }
     /// Height of the dome at (x, y), or None outside the stone.
-    fn dome(&self, x: f64, y: f64) -> Option<f64> {
+    pub(crate) fn dome(&self, x: f64, y: f64) -> Option<f64> {
         if !inside(&self.outline, (x, y)) {
             return None;
         }
@@ -136,7 +150,7 @@ impl Body {
     /// Which way the stone's surface faces where a wire point lies on it:
     /// the dome's slope on the front, straight back on the back, out at the
     /// edge. None for points away from the stone (the bundle, bail, spirals).
-    fn facing(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+    pub(crate) fn facing(&self, p: [f64; 3]) -> Option<[f64; 3]> {
         let (x, y, z) = (p[0], p[1], p[2]);
         let near = edge_dist(&self.outline, (x, y));
         let inside = inside(&self.outline, (x, y));
@@ -209,7 +223,7 @@ pub(super) fn edge_dist(poly: &[(f64, f64)], p: (f64, f64)) -> f64 {
 }
 
 /// Points every `step` mm along a path (and its corners).
-pub(super) fn resample(p: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
+pub(crate) fn resample(p: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     for k in 0..p.len() {
         if k == 0 {
@@ -230,7 +244,7 @@ pub(super) fn resample(p: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
 /// Turns of wire round a bundle: centre `c`, along `t`, the bundle's cross
 /// section reaching `ra` along `u` and `rb` along `v`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn coil3(
+pub(crate) fn coil3(
     c: [f64; 3],
     t: [f64; 3],
     u: [f64; 3],
@@ -260,6 +274,9 @@ pub(super) fn coil3(
 impl StoneWrap {
     /// The finished piece as a 3D model.
     pub fn scene3d(&self, metal: Metal) -> Scene3d {
+        if self.is_tree() {
+            return self.tree_scene(metal);
+        }
         if self.is_drilled() {
             return self.brio_scene(metal);
         }
@@ -342,7 +359,7 @@ impl StoneWrap {
                     );
                 }
             }
-            WrapStyle::Cage | WrapStyle::Freeform | WrapStyle::Briolette | WrapStyle::Drop => {
+            WrapStyle::Cage | WrapStyle::Freeform | WrapStyle::Briolette | WrapStyle::Drop | WrapStyle::Tree => {
                 for (i, (w, hid)) in geo.wires.iter().zip(&geo.hidden).enumerate() {
                     let edge_wire = self.style == WrapStyle::Cage && i == 0;
                     // Split the wire at its back crossings, so each piece keeps its side.
@@ -532,11 +549,12 @@ impl StoneWrap {
             bead,
             centre: [0.0, (top + sh / 2.0) / 2.0, body.top / 3.0],
             shell: [sw / 2.0, sh / 2.0, body.top / 2.0, em],
+            ..Scene3d::default()
         }
     }
 
     /// The stone: dome rings from the edge to the middle, the straight edge, and the flat back.
-    fn stone_mesh(&self, body: &Body) -> StoneMesh {
+    pub(crate) fn stone_mesh(&self, body: &Body) -> StoneMesh {
         let (w, h) = (self.width_mm.clamp(8.0, 80.0), self.height_mm.clamp(8.0, 80.0));
         let ring = resample_closed(
             &{
@@ -714,7 +732,7 @@ impl Scene3d {
                 (0.45 + 0.6 * d) as f32
             })
             .collect();
-        for &(t, textured) in &sm.tris {
+        for (ti, &(t, textured)) in sm.tris.iter().enumerate() {
             let (a, b, cc) = (vs[t[0]], vs[t[1]], vs[t[2]]);
             // Facing away: hidden. (The view-space normal's z is this cross product.)
             let cross = (b[0] - a[0]) * (cc[1] - a[1]) - (b[1] - a[1]) * (cc[0] - a[0]);
@@ -729,7 +747,10 @@ impl Scene3d {
                     uv: [sm.uv[t[0]], sm.uv[t[1]], sm.uv[t[2]]],
                     shade: [shade[t[0]], shade[t[1]], shade[t[2]]],
                     textured,
-                    rgb: sm.side_rgb,
+                    rgb: match sm.other {
+                        Some((from, rgb)) if ti >= from => rgb,
+                        _ => sm.side_rgb,
+                    },
                 },
             ));
         }
@@ -758,6 +779,12 @@ impl Scene3d {
                 .collect();
             // Pieces of a few mm, never on both sides at once: short enough to sort
             // well against what they pass over, long enough to look smooth.
+            // Thin wire in tight turns is cut finer, so its turns sort well.
+            let piece = if tb.d < 0.6 {
+                (tb.d * 3.0).max(1.0)
+            } else {
+                4.0
+            };
             let mut k0 = 0;
             while k0 + 1 < ps.len() {
                 let towards = side[k0];
@@ -766,13 +793,31 @@ impl Scene3d {
                 loop {
                     let (p, q) = (ps[k1 - 1], ps[k1]);
                     len += ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt();
-                    if len >= 4.0 || k1 + 1 == ps.len() || side[k1] != towards {
+                    // Thin wire in tight turns is cut finer, so its turns sort well.
+                    if len >= piece
+                        || k1 + 1 == ps.len()
+                        || side[k1] != towards
+                    {
                         break;
                     }
                     k1 += 1;
                 }
                 let (a, b) = (ps[k0], ps[k1]);
                 let chunk: Vec<(f64, f64)> = ps[k0..=k1].iter().map(|p| (p[0], p[1])).collect();
+                let ext: Vec<(f64, f64)> = if self.depth_only {
+                    let flat = |p: [f64; 3]| (p[0], p[1]);
+                    let dist = |p: [f64; 3], q: [f64; 3]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+                    let (mut i0, mut i1) = (k0, k1);
+                    while i0 > 0 && dist(ps[i0], ps[k0]) < tb.d / 2.0 {
+                        i0 -= 1;
+                    }
+                    while i1 + 1 < ps.len() && dist(ps[i1], ps[k1]) < tb.d / 2.0 {
+                        i1 += 1;
+                    }
+                    ps[i0..=i1].iter().map(|&p| flat(p)).collect()
+                } else {
+                    Vec::new()
+                };
                 let depth = ps[k0..=k1].iter().map(|p| p[2]).sum::<f64>() / (k1 - k0 + 1) as f64 + 0.3;
                 k0 = k1;
                 let dir = norm3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
@@ -784,7 +829,13 @@ impl Scene3d {
                     .rgb
                     .map(|v| (v as f64 + (255.0 - v as f64) * 0.6 * k_light).min(255.0) as u8);
                 // Wire sits on top of what it touches (the 0.3 above).
-                let list = if towards { &mut front } else { &mut behind };
+                let list = if self.depth_only {
+                    &mut items
+                } else if towards {
+                    &mut front
+                } else {
+                    &mut behind
+                };
                 list.push((
                     depth,
                     Item3d::Seg {
@@ -793,13 +844,20 @@ impl Scene3d {
                         edge: tone(0.55 * k_light),
                         body: tone(k_light),
                         light: pale,
+                        ext,
                     },
                 ));
             }
         }
-        if let Some((p, r, rgb)) = self.bead {
+        for &(p, r, rgb) in self.bead.iter().chain(self.beads.iter()) {
             let q = at(p);
-            let list = if facing(p) { &mut front } else { &mut behind };
+            let list = if self.depth_only {
+                &mut items
+            } else if facing(p) {
+                &mut front
+            } else {
+                &mut behind
+            };
             list.push((
                 q[2],
                 Item3d::Ball {
@@ -817,6 +875,9 @@ impl Scene3d {
 
     /// The model's size from any angle: a box round the turning point, mm.
     pub fn radius(&self) -> f64 {
+        if let Some(r) = self.fit_radius {
+            return r;
+        }
         let c = self.centre;
         let far = |p: &[f64; 3]| ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2)).sqrt();
         let a = self.stone.verts.iter().map(far).fold(0.0, f64::max);
@@ -826,7 +887,13 @@ impl Scene3d {
             .flat_map(|t| t.pts.iter())
             .map(far)
             .fold(0.0, f64::max);
-        a.max(b) + 1.0
+        let c = self
+            .bead
+            .iter()
+            .chain(self.beads.iter())
+            .map(|(p, r, _)| far(p) + r)
+            .fold(0.0, f64::max);
+        a.max(b).max(c) + 1.0
     }
 }
 
@@ -913,9 +980,11 @@ pub fn render3d(scene: &Scene3d, view: View3d, stone: &Rgba, size: u32, bg: [u8;
                 edge,
                 body,
                 light,
+                ext,
             } => {
                 // Round ends meet without a seam: the dark edge stops half a wire
-                // short at each end, so it never crosses the piece before it.
+                // short at each end, so it never crosses the piece before it
+                // (or, with `ext`, the body reaches over the join instead).
                 let px_pts = |p: &[(f64, f64)], dy: f64| -> Vec<(f64, f64)> {
                     p.iter().map(|q| (q.0 * PX_PER_MM, (q.1 + dy) * PX_PER_MM)).collect()
                 };
@@ -929,13 +998,17 @@ pub fn render3d(scene: &Scene3d, view: View3d, stone: &Rgba, size: u32, bg: [u8;
                     width: w * PX_PER_MM,
                     rgb,
                 };
-                let trimmed = seg_edge(&pts, d);
+                let (trimmed, along) = if ext.is_empty() {
+                    (seg_edge(&pts, d), &pts)
+                } else {
+                    (pts.clone(), &ext)
+                };
                 let mut strokes = Vec::new();
                 if trimmed.len() > 1 {
                     strokes.push(s(px_pts(&trimmed, 0.0), d, edge));
                 }
-                strokes.push(s(px_pts(&pts, 0.0), d * 0.72, body));
-                strokes.push(s(px_pts(&pts, -d * 0.16), d * 0.24, light));
+                strokes.push(s(px_pts(along, 0.0), d * 0.72, body));
+                strokes.push(s(px_pts(along, -d * 0.16), d * 0.24, light));
                 crate::wire::draw_strokes(&mut canvas, &strokes, fit_px);
             }
             Item3d::Ball { c, r, rgb } => {
@@ -971,7 +1044,7 @@ mod tests {
                 ..StoneWrap::default()
             };
             let s = w.scene3d(Metal::Copper);
-            assert!(!s.tubes.is_empty() && !s.stone.tris.is_empty());
+            assert!(!s.tubes.is_empty() && (style.stoneless() || !s.stone.tris.is_empty()));
             // Front, side and back all draw something, and every view fits the box.
             let r = s.radius();
             for yaw in [0.0, PI / 2.0, PI, 4.0] {

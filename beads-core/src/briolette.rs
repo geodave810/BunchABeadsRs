@@ -718,6 +718,7 @@ impl StoneWrap {
             bead: None,
             centre: [0.0, (top + sh / 2.0) / 2.0, 0.0],
             shell: [sw / 2.0, sh / 2.0, b.thick / 2.0, 0.0],
+            ..Scene3d::default()
         }
     }
 

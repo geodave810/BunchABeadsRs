@@ -23,9 +23,13 @@ use std::f64::consts::{PI, TAU};
 
 #[path = "briolette.rs"]
 mod briolette;
+#[path = "tree.rs"]
+mod tree;
+use tree::BTreeProgress;
 #[path = "stone3d.rs"]
 mod stone3d;
 use briolette::BrioProgress;
+pub(crate) use stone3d::{coil3, norm3, Body};
 pub use stone3d::{render3d, seg_edge, Item3d, Scene3d, StoneMesh, Tube, View3d};
 
 /// How the stone is held.
@@ -44,15 +48,18 @@ pub enum WrapStyle {
     Briolette,
     /// A stone drilled front to back near its top, hung on a wrapped loop.
     Drop,
+    /// The tree of life: a wire tree in a ring, with bead chips for leaves.
+    Tree,
 }
 
 impl WrapStyle {
-    pub const ALL: [WrapStyle; 5] = [
+    pub const ALL: [WrapStyle; 6] = [
         WrapStyle::Frame,
         WrapStyle::Cage,
         WrapStyle::Freeform,
         WrapStyle::Briolette,
         WrapStyle::Drop,
+        WrapStyle::Tree,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -61,6 +68,7 @@ impl WrapStyle {
             WrapStyle::Freeform => "Freeform wrap",
             WrapStyle::Briolette => "Briolette (drilled side to side)",
             WrapStyle::Drop => "Top-drilled drop (front to back)",
+            WrapStyle::Tree => "Tree of life",
         }
     }
     fn key(self) -> &'static str {
@@ -70,11 +78,16 @@ impl WrapStyle {
             WrapStyle::Freeform => "freeform",
             WrapStyle::Briolette => "briolette",
             WrapStyle::Drop => "drop",
+            WrapStyle::Tree => "tree",
         }
     }
     /// A drilled stone on a wrapped loop (no cabochon).
     pub fn drilled(self) -> bool {
         matches!(self, WrapStyle::Briolette | WrapStyle::Drop)
+    }
+    /// No stone at all (the tree of life).
+    pub fn stoneless(self) -> bool {
+        self == WrapStyle::Tree
     }
 }
 
@@ -111,7 +124,7 @@ impl StoneShape {
             StoneShape::Pebble => "Pebble (tumbled stone)",
         }
     }
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             StoneShape::Oval => "oval",
             StoneShape::Teardrop => "teardrop",
@@ -165,6 +178,13 @@ pub struct StoneWrap {
     pub cap: bool,
     pub drop_gauge: u32,
     pub faceted: bool,
+    /// Tree of life: the ring's wire, the tree's thin wire, how many thin
+    /// wires (each makes two branch ends), and chips on each end (0-3).
+    /// The ring's size is `width_mm`, the leaves' colour `look`.
+    pub ring_gauge: u32,
+    pub tree_gauge: u32,
+    pub tree_wires: u32,
+    pub leaves: u32,
 }
 
 impl Default for StoneWrap {
@@ -194,6 +214,10 @@ impl Default for StoneWrap {
             cap: false,
             drop_gauge: 24,
             faceted: true,
+            ring_gauge: 18,
+            tree_gauge: 26,
+            tree_wires: 8,
+            leaves: 1,
         }
     }
 }
@@ -789,6 +813,9 @@ impl StoneWrap {
 
     /// The finished piece, as a drawing.
     pub fn drawing(&self, metal: Metal) -> AnimFrame {
+        if self.is_tree() {
+            return self.tree_draw(&BTreeProgress::done(), metal);
+        }
         if self.is_drilled() {
             return self.brio_draw(&BrioProgress::done(), metal);
         }
@@ -1120,7 +1147,15 @@ impl StoneWrap {
     /// picture at 300 dpi (life size), without the necklace, and where the
     /// necklace goes through the bail, in pixels from the top of the picture.
     pub fn pendant_picture(&self, metal: Metal) -> (Rgba, f64) {
-        let dr = if self.is_drilled() {
+        let dr = if self.is_tree() {
+            self.tree_draw(
+                &BTreeProgress {
+                    necklace: false,
+                    ..BTreeProgress::done()
+                },
+                metal,
+            )
+        } else if self.is_drilled() {
             self.brio_draw(
                 &BrioProgress {
                     necklace: false,
@@ -1150,7 +1185,9 @@ impl StoneWrap {
         };
         let mut canvas = Rgba::filled(w.max(1), h.max(1), [0, 0, 0, 0]);
         self.paint(&mut canvas, &dr, &self.stone_picture(), fit);
-        let cord_y = if self.is_drilled() {
+        let cord_y = if self.is_tree() {
+            self.tree_cord_y()
+        } else if self.is_drilled() {
             self.brio_cord_y()
         } else {
             self.bail_cord(self.geo().bundle.1).1
@@ -1166,6 +1203,7 @@ impl StoneWrap {
             WrapStyle::Freeform => "Freeform",
             WrapStyle::Briolette => "Briolette",
             WrapStyle::Drop => "TopDrilledDrop",
+            WrapStyle::Tree => "TreeOfLife",
         };
         let look: String = self.look_name().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let mm = |v: f64| {
@@ -1231,7 +1269,15 @@ impl StoneWrap {
 
     /// Pendant size: drop from the top of the bail to the bottom, and width, mm.
     pub fn size_mm(&self) -> (f64, f64) {
-        let dr = if self.is_drilled() {
+        let dr = if self.is_tree() {
+            self.tree_draw(
+                &BTreeProgress {
+                    necklace: false,
+                    ..BTreeProgress::done()
+                },
+                Metal::Copper,
+            )
+        } else if self.is_drilled() {
             // Without the necklace through the loop.
             self.brio_draw(
                 &BrioProgress {
@@ -1253,6 +1299,7 @@ impl StoneWrap {
             WrapStyle::Cage => return self.cage_report(metal),
             WrapStyle::Freeform => return self.freeform_report(metal),
             WrapStyle::Briolette | WrapStyle::Drop => return self.brio_report(metal),
+            WrapStyle::Tree => return self.tree_report(metal),
             WrapStyle::Frame => {}
         }
         let mut r = WireReport::default();
@@ -1641,6 +1688,14 @@ impl StoneWrap {
         let at = |w: &StoneWrap, s: StoneShape, a: f64, b: f64, c: f64| {
             w.shape == s && w.width_mm == a && w.height_mm == b && w.thick_mm == c
         };
+        let (was_tree, now_tree) = (from == WrapStyle::Tree, self.style == WrapStyle::Tree);
+        if now_tree && !was_tree && self.width_mm == cab.width_mm {
+            self.width_mm = 40.0;
+            return;
+        }
+        if was_tree && !now_tree && self.width_mm == 40.0 {
+            self.width_mm = cab.width_mm;
+        }
         if !was && now && at(self, cab.shape, cab.width_mm, cab.height_mm, cab.thick_mm) {
             (self.shape, self.width_mm, self.height_mm, self.thick_mm) = (StoneShape::Teardrop, 12.0, 18.0, 8.0);
             self.bail_mm = 3.0;
@@ -1660,6 +1715,12 @@ impl StoneWrap {
             "Stone: wrap style"
         } else if a.drill_mm != b.drill_mm || a.cap != b.cap || a.drop_gauge != b.drop_gauge || a.faceted != b.faceted {
             "Stone: drilled stone wrap"
+        } else if a.ring_gauge != b.ring_gauge
+            || a.tree_gauge != b.tree_gauge
+            || a.tree_wires != b.tree_wires
+            || a.leaves != b.leaves
+        {
+            "Stone: tree of life"
         } else if a.belts != b.belts {
             "Stone: belts"
         } else if a.loops != b.loops || a.front_spiral != b.front_spiral || a.wrap_seed != b.wrap_seed {
@@ -1690,11 +1751,13 @@ impl StoneWrap {
             s.trim_end_matches('0').trim_end_matches('.').to_string()
         };
         format!(
-            "[Stone]\n; frame, cage, freeform, briolette or drop\nstyle = {}\nbelts = {}\nloops = {}\nfront_spiral = {}\nwrap_seed = {}\n; oval, teardrop, teardrop-down, rectangle or marquise\nshape = {}\nwidth_mm = {}\nheight_mm = {}\nthick_mm = {}\n\
+            "[Stone]\n; frame, cage, freeform, briolette, drop or tree\nstyle = {}\nbelts = {}\nloops = {}\nfront_spiral = {}\nwrap_seed = {}\n; oval, teardrop, teardrop-down, rectangle or marquise\nshape = {}\nwidth_mm = {}\nheight_mm = {}\nthick_mm = {}\n\
              ; a Bead Maker colour\nlook = {}\nseed = {}\nframe_wires = {}\nframe_gauge = {}\nbind_gauge = {}\n\
              bindings = {}\nwraps = {}\nprongs = {}\nbail_mm = {}\n; split (around the necklace's centre bead) or together\nbail = {}\nbail_bead_mm = {}\n\
              ; drilled stones (briolette, drop): the hole below the top, a wrapped cap, the wire, facets\n\
-             drill_mm = {}\ncap = {}\ndrop_gauge = {}\nfaceted = {}\n",
+             drill_mm = {}\ncap = {}\ndrop_gauge = {}\nfaceted = {}\n\
+             ; tree of life: the ring's wire, the tree's wire, how many tree wires, chips on each end\n\
+             ring_gauge = {}\ntree_gauge = {}\ntree_wires = {}\nleaves = {}\n",
             self.style.key(),
             self.belts,
             self.loops,
@@ -1718,7 +1781,11 @@ impl StoneWrap {
             mm(self.drill_mm),
             self.cap,
             self.drop_gauge,
-            self.faceted
+            self.faceted,
+            self.ring_gauge,
+            self.tree_gauge,
+            self.tree_wires,
+            self.leaves
         )
     }
 
@@ -1765,6 +1832,10 @@ impl StoneWrap {
             "cap" => self.cap = v.trim().eq_ignore_ascii_case("true"),
             "drop_gauge" => self.drop_gauge = int(self.drop_gauge).clamp(18, 28),
             "faceted" => self.faceted = v.trim().eq_ignore_ascii_case("true"),
+            "ring_gauge" => self.ring_gauge = int(self.ring_gauge).clamp(14, 22),
+            "tree_gauge" => self.tree_gauge = int(self.tree_gauge).clamp(22, 30),
+            "tree_wires" => self.tree_wires = int(self.tree_wires).clamp(3, 16),
+            "leaves" => self.leaves = int(self.leaves).min(3),
             _ => {}
         }
     }
@@ -1890,7 +1961,7 @@ fn over(dst: &mut [u8], src: [f64; 3], a: f64) {
 }
 
 /// A round bead (the necklace's centre bead), lit from the top left.
-fn disc(canvas: &mut Rgba, b: AnimBead, fit: Fit) {
+pub(crate) fn disc(canvas: &mut Rgba, b: AnimBead, fit: Fit) {
     let (cx, cy) = fit.apply(b.x, b.y);
     let r = b.r * fit.scale;
     let (cw, ch) = (canvas.width as i64, canvas.height as i64);
@@ -1913,7 +1984,7 @@ fn disc(canvas: &mut Rgba, b: AnimBead, fit: Fit) {
 }
 
 /// Draws `img` scaled into `rect` (px, before `fit`) on the canvas.
-fn blit(canvas: &mut Rgba, img: &Rgba, rect: (f64, f64, f64, f64), fit: Fit) {
+pub(crate) fn blit(canvas: &mut Rgba, img: &Rgba, rect: (f64, f64, f64, f64), fit: Fit) {
     let (x0, y0) = fit.apply(rect.0, rect.1);
     let (x1, y1) = fit.apply(rect.2, rect.3);
     let (cw, ch) = (canvas.width as i64, canvas.height as i64);
@@ -2005,6 +2076,16 @@ impl StoneAnimation {
         // The written steps, without their numbers, in the order the animation shows them.
         let strip = |t: &str| t.split_once(". ").map_or(t.to_string(), |x| x.1.to_string());
         let mut captions: Vec<String> = r.steps.iter().map(|t| strip(t)).collect();
+        if wrap.is_tree() {
+            let secs = StoneAnimation::tree_secs(wrap);
+            captions.truncate(secs.len());
+            return StoneAnimation {
+                wrap: wrap.clone(),
+                metal,
+                captions,
+                secs,
+            };
+        }
         if wrap.is_drilled() {
             let secs = vec![2.5, 3.5, 4.0, 4.5, 4.5, if wrap.cap { 8.0 } else { 5.0 }, 3.0];
             captions.truncate(secs.len());
@@ -2163,6 +2244,12 @@ impl StoneAnimation {
 
     /// The picture at time `t`.
     pub fn frame(&self, t: f64) -> AnimFrame {
+        if self.wrap.is_tree() {
+            let (p, step) = self.tree_progress(t.clamp(0.0, self.duration()));
+            let mut f = self.wrap.tree_draw(&p, self.metal);
+            f.step = step;
+            return f;
+        }
         if self.wrap.is_drilled() {
             let (p, step) = self.brio_progress(t.clamp(0.0, self.duration()));
             let mut f = self.wrap.brio_draw(&p, self.metal);
@@ -2180,7 +2267,7 @@ impl StoneAnimation {
     /// run off the sides, so the stone stays big enough to see.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         let total = self.duration();
-        let drilled = self.wrap.is_drilled();
+        let drilled = self.wrap.is_drilled() || self.wrap.is_tree();
         let from: f64 = self.secs.iter().take(if drilled { 3 } else { 4 }).sum();
         let b = frames_bounds((0..=40).map(|k| self.frame(from + (total - from) * k as f64 / 40.0)));
         let half = (self.wrap.width_mm / 2.0 + if drilled { 12.0 } else { 22.0 }) * PX_PER_MM;
@@ -2540,6 +2627,63 @@ mod tests {
     }
 
     #[test]
+    fn tree_of_life_fills_its_ring() {
+        for (wires, leaves) in [(4, 0), (8, 1), (14, 3)] {
+            let mut w = StoneWrap {
+                style: WrapStyle::Tree,
+                tree_wires: wires,
+                leaves,
+                ..StoneWrap::default()
+            };
+            w.suit_style(WrapStyle::Frame);
+            assert_eq!(w.width_mm, 40.0);
+            let t = w.tree();
+            assert_eq!(t.strands.len(), 2 * wires as usize);
+            assert_eq!(t.leaves.len(), (2 * wires * leaves) as usize);
+            for st in &t.strands {
+                // Each strand starts and ends on the ring, inside it all the way.
+                let (a, b) = (st.pts[0], *st.pts.last().unwrap());
+                for p in [a, b] {
+                    assert!((p.0.hypot(p.1) - (t.r - t.dr / 2.0 - t.dt / 2.0)).abs() < 0.01);
+                }
+                assert!(a.1 > t.r * 0.5, "roots at the bottom");
+                assert!(st.pts.iter().all(|p| p.0.hypot(p.1) < t.r), "inside the ring");
+                // Clear of the bail at the top.
+                assert!(st.end_angle.sin() > -0.99);
+            }
+            let f = w.drawing(Metal::Copper);
+            assert!(f.stone.is_none() && f.front.len() > 50);
+            let (pic, hang) = w.pendant_picture(Metal::Copper);
+            assert!(hang > 0.0 && hang < pic.height as f64 * 0.3);
+            // Each root: one wire's two ends, twisted round each other (they cross).
+            let (a0, a1) = (t.twisted(0, t.strands[0].at[0]), t.twisted(1, t.strands[1].at[0]));
+            let crossings = a0
+                .windows(2)
+                .zip(a1.windows(2))
+                .filter(|(p, q)| {
+                    let side = |i: usize| (p[i].0 - q[i].0) * (t.strands[0].pts[0].1 - t.strands[0].pts[1].1);
+                    side(0).signum() != side(1).signum()
+                })
+                .count();
+            assert!(crossings >= 2, "{crossings}");
+            let r = w.report(Metal::Copper);
+            assert_eq!(r.steps.len(), if leaves > 0 { 8 } else { 7 });
+            assert_eq!(r.items.iter().any(|i| i.1.starts_with("Chip beads")), leaves > 0);
+            let a = StoneAnimation::new(&w, Metal::Copper);
+            assert_eq!(a.captions.len(), a.secs.len());
+            let n = |t: f64| a.frame(t).front.len();
+            assert!(n(a.duration()) > n(a.duration() * 0.25));
+            let mut back = StoneWrap::default();
+            for line in w.write().lines().skip(1) {
+                if let Some((k, v)) = line.split_once('=') {
+                    back.set(k.trim(), v.trim());
+                }
+            }
+            assert_eq!(back, w);
+        }
+    }
+
+    #[test]
     fn drilled_stones_hang_from_a_wrapped_loop() {
         for style in [WrapStyle::Briolette, WrapStyle::Drop] {
             for cap in [false, true] {
@@ -2639,6 +2783,10 @@ mod tests {
             cap: true,
             drop_gauge: 22,
             faceted: false,
+            ring_gauge: 16,
+            tree_gauge: 28,
+            tree_wires: 11,
+            leaves: 2,
         };
         let mut back = StoneWrap::default();
         for line in w.write().lines() {

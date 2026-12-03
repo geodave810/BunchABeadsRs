@@ -10,6 +10,7 @@
 //! and handed out in 300-dpi pixels like the rest of the drawings.
 
 use crate::catalog::PX_PER_MM;
+use crate::render::{Fit, Rgba};
 use crate::wire::{LoopStyle, Metal, WireDesign, WireStroke};
 use crate::wire_parts::{point_at, prefix, FormStep, FormTool, Part, PartKind, SPIRAL_STEM};
 use std::f64::consts::{PI, TAU};
@@ -77,6 +78,8 @@ pub struct AnimFrame {
     pub tools: Vec<ToolShape>,
     /// The step being shown.
     pub step: usize,
+    /// A frame drawn in 3D instead (rings): the model and the view.
+    pub scene: Option<Box<(crate::stone::Scene3d, crate::stone::View3d)>>,
 }
 
 /// Making one loop, as an animation.
@@ -294,7 +297,10 @@ impl LoopAnimation {
     pub fn frame(&self, t: f64) -> AnimFrame {
         let t = t.clamp(0.0, self.duration());
         let s = self.state(t);
-        let mut f = AnimFrame { step: self.step_at(t), ..AnimFrame::default() };
+        let mut f = AnimFrame {
+            step: self.step_at(t),
+            ..AnimFrame::default()
+        };
         let d = self.d;
         let yb = self.bend_y();
         let rgb = self.metal.rgb();
@@ -406,7 +412,14 @@ impl LoopAnimation {
     fn wrap_turn(&self, out: &mut Vec<WireStroke>, i: f64, rgb: [u8; 3]) {
         let d = self.d;
         let y = self.wrap_y(i);
-        wire(out, &[(-1.45 * d, y - 0.45 * d), (1.45 * d, y + 0.45 * d)], false, d, rgb, 1.0);
+        wire(
+            out,
+            &[(-1.45 * d, y - 0.45 * d), (1.45 * d, y + 0.45 * d)],
+            false,
+            d,
+            rgb,
+            1.0,
+        );
     }
 
     fn tools(&self, out: &mut Vec<ToolShape>, act: Act, u: f64, s: &State) {
@@ -419,7 +432,12 @@ impl LoopAnimation {
         match act {
             Act::Grip | Act::Bend => {
                 // Chain-nose jaw just under the bend: the wire bends over its top edge.
-                out.push(jaw(&[(-1.0 + slide, yb + 0.05), (10.0 + slide, yb + 0.05), (10.0 + slide, yb + 3.2), (-1.0 + slide, yb + 1.3)]));
+                out.push(jaw(&[
+                    (-1.0 + slide, yb + 0.05),
+                    (10.0 + slide, yb + 0.05),
+                    (10.0 + slide, yb + 3.2),
+                    (-1.0 + slide, yb + 1.3),
+                ]));
             }
             Act::Place | Act::Roll => {
                 // Round-nose jaw seen end on, inside the loop.
@@ -436,7 +454,12 @@ impl LoopAnimation {
                 // Chain-nose pliers holding the loop flat.
                 let top = cy - r - d - 0.4;
                 let bottom = yb - 0.5;
-                out.push(jaw(&[(-r - d - 0.6 + slide, top), (11.0 + slide, top - 0.6), (11.0 + slide, bottom), (-r - d - 0.6 + slide, bottom)]));
+                out.push(jaw(&[
+                    (-r - d - 0.6 + slide, top),
+                    (11.0 + slide, top - 0.6),
+                    (11.0 + slide, bottom),
+                    (-r - d - 0.6 + slide, bottom),
+                ]));
             }
             Act::Trim => {
                 // Cutters at the end of what the loop needs.
@@ -450,7 +473,12 @@ impl LoopAnimation {
             Act::Tuck => {
                 let top = self.wrap_y(0.0) - d;
                 let bottom = self.wrap_y(s.wrap.max(1.0) - 1.0) + d;
-                out.push(jaw(&[(-1.6 * d, top), (10.0 + slide, top - 0.8), (10.0 + slide, bottom + 0.8), (-1.6 * d, bottom)]));
+                out.push(jaw(&[
+                    (-1.6 * d, top),
+                    (10.0 + slide, top - 0.8),
+                    (10.0 + slide, bottom + 0.8),
+                    (-1.6 * d, bottom),
+                ]));
             }
             Act::Start | Act::Hook | Act::Open => {}
         }
@@ -536,7 +564,17 @@ impl PathAnimation {
         let bead = part
             .bead_at()
             .map(|((x, y), s)| ((x * PX_PER_MM, y * PX_PER_MM), part.bead_mm / 2.0 * PX_PER_MM, s));
-        PathAnimation { kind: part.kind, path, total, spare, reach, bead, d: part.d(), metal, steps: part.steps() }
+        PathAnimation {
+            kind: part.kind,
+            path,
+            total,
+            spare,
+            reach,
+            bead,
+            d: part.d(),
+            metal,
+            steps: part.steps(),
+        }
     }
 
     fn secs(&self) -> Vec<f64> {
@@ -572,7 +610,10 @@ impl PathAnimation {
         let secs = self.secs();
         let t = t.clamp(0.0, secs.iter().sum());
         let (s, trimmed, tool) = self.state(t);
-        let mut f = AnimFrame { step: step_at(&secs, t), ..AnimFrame::default() };
+        let mut f = AnimFrame {
+            step: step_at(&secs, t),
+            ..AnimFrame::default()
+        };
         let d = self.d;
         let mut pts = prefix(&self.path, s);
         let rest = ((self.total - s).max(0.0) + if trimmed { 0.0 } else { self.spare }).min(self.reach);
@@ -585,7 +626,12 @@ impl PathAnimation {
         let list = if bead.is_some() { &mut f.back } else { &mut f.front };
         wire(list, &pts, false, d, self.metal.rgb(), 1.0);
         if let Some(((x, y), r, _)) = bead {
-            f.bead = Some(AnimBead { x, y, r, rgb: [118, 62, 156] });
+            f.bead = Some(AnimBead {
+                x,
+                y,
+                r,
+                rgb: [118, 62, 156],
+            });
         }
 
         if let Some((tool, u)) = tool {
@@ -612,7 +658,11 @@ impl PathAnimation {
                 }
                 FormTool::ChainNose => {
                     // Gripping the few millimetres just made (a spiral: all of it).
-                    let from = if self.kind == PartKind::SpiralHeadPin { 0.0 } else { (s - 4.0).max(0.0) };
+                    let from = if self.kind == PartKind::SpiralHeadPin {
+                        0.0
+                    } else {
+                        (s - 4.0).max(0.0)
+                    };
                     let all = prefix(&self.path, s.max(0.5));
                     let skip = prefix(&self.path, from).len().saturating_sub(1).min(all.len() - 1);
                     let done = &all[skip..];
@@ -692,6 +742,7 @@ pub enum Anim {
     Loop(LoopAnimation),
     Part(PathAnimation),
     Stone(crate::stone::StoneAnimation),
+    Ring(crate::ring::RingAnimation),
 }
 
 impl Anim {
@@ -700,6 +751,7 @@ impl Anim {
             Anim::Loop(a) => a.secs(),
             Anim::Part(a) => a.secs(),
             Anim::Stone(a) => a.secs.clone(),
+            Anim::Ring(a) => a.secs(),
         }
     }
     /// The step captions, in order.
@@ -708,6 +760,7 @@ impl Anim {
             Anim::Loop(a) => a.steps.iter().map(|s| s.caption.clone()).collect(),
             Anim::Part(a) => a.steps.iter().map(|s| s.caption.clone()).collect(),
             Anim::Stone(a) => a.captions.clone(),
+            Anim::Ring(a) => a.captions.clone(),
         }
     }
     pub fn duration(&self) -> f64 {
@@ -730,6 +783,7 @@ impl Anim {
             Anim::Loop(a) => a.frame(t),
             Anim::Part(a) => a.frame(t),
             Anim::Stone(a) => a.frame(t),
+            Anim::Ring(a) => a.frame(t),
         }
     }
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
@@ -737,7 +791,145 @@ impl Anim {
             Anim::Loop(a) => a.bounds(),
             Anim::Part(a) => a.bounds(),
             Anim::Stone(a) => a.bounds(),
+            Anim::Ring(a) => a.bounds(),
         }
+    }
+}
+
+/// Draws one frame of an animation into `canvas`, as the Show Me How window
+/// does: wire behind, the stone picture, the bead, the see-through tools, wire
+/// in front.
+pub fn paint_frame(canvas: &mut Rgba, f: &AnimFrame, stone: Option<&Rgba>, fit: Fit) {
+    crate::wire::draw_strokes(canvas, &f.back, fit);
+    if let (Some(r), Some(img)) = (f.stone, stone) {
+        crate::stone::blit(canvas, img, r, fit);
+    }
+    if let Some(b) = f.bead {
+        crate::stone::disc(canvas, b, fit);
+    }
+    for t in &f.tools {
+        let pts: Vec<(f64, f64)> = t.points.iter().map(|&(x, y)| fit.apply(x, y)).collect();
+        fill_polygon(canvas, &pts, t.fill);
+        let outline = WireStroke {
+            points: t.points.clone(),
+            closed: true,
+            width: 1.0 / fit.scale.max(1e-6),
+            rgb: t.stroke,
+        };
+        crate::wire::draw_strokes(canvas, std::slice::from_ref(&outline), fit);
+    }
+    crate::wire::draw_strokes(canvas, &f.front, fit);
+}
+
+/// Fills a polygon (canvas pixels) with a see-through colour.
+fn fill_polygon(canvas: &mut Rgba, pts: &[(f64, f64)], rgba: [u8; 4]) {
+    if pts.len() < 3 {
+        return;
+    }
+    let (w, h) = (canvas.width as i64, canvas.height as i64);
+    let y0 = pts.iter().map(|p| p.1).fold(f64::MAX, f64::min).floor().max(0.0) as i64;
+    let y1 = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::MIN, f64::max)
+        .ceil()
+        .min(h as f64 - 1.0) as i64;
+    let a = rgba[3] as u32;
+    for y in y0..=y1 {
+        let yc = y as f64 + 0.5;
+        let mut xs: Vec<f64> = Vec::new();
+        for i in 0..pts.len() {
+            let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+            if (p.1 <= yc) != (q.1 <= yc) {
+                xs.push(p.0 + (yc - p.1) / (q.1 - p.1) * (q.0 - p.0));
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for pair in xs.chunks_exact(2) {
+            let (xa, xb) = ((pair[0].round() as i64).max(0), (pair[1].round() as i64).min(w));
+            for x in xa..xb {
+                let i = ((y * w + x) * 4) as usize;
+                for (c, &v) in rgba.iter().take(3).enumerate() {
+                    let d = canvas.pixels[i + c] as u32;
+                    canvas.pixels[i + c] = ((v as u32 * a + d * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// How to make an animated GIF of an animation.
+#[derive(Clone, Copy, Debug)]
+pub struct GifOptions {
+    /// Picture width, px; its height follows the animation's shape.
+    pub width: u32,
+    /// Frames each second, and how fast the animation runs (1 = as in the window).
+    pub fps: f64,
+    pub speed: f64,
+    /// Room under the picture for the caption, px.
+    pub band: u32,
+    pub background: [u8; 3],
+    /// Seconds the finished piece stays up before it starts again.
+    pub hold_end: f64,
+}
+
+impl Anim {
+    /// The animation as an animated GIF. `caption` writes step `n`'s words
+    /// into the band at the bottom of each frame (the app has the font).
+    pub fn gif(&self, o: &GifOptions, stone: Option<&Rgba>, mut caption: impl FnMut(&mut Rgba, usize)) -> Vec<u8> {
+        let (bx0, by0, bx1, by1) = self.bounds();
+        let width = o.width.clamp(120, 1600);
+        let aspect = ((by1 - by0) / (bx1 - bx0).max(1.0)).clamp(0.5, 1.8);
+        let pic_h = (width as f64 * aspect).round() as u32;
+        let height = pic_h + o.band;
+        let Some(fit) = Fit::for_box((bx0, by0, bx1, by1), width as f64, pic_h as f64, 8.0) else {
+            return Vec::new();
+        };
+        let bg = [o.background[0], o.background[1], o.background[2], 255];
+        let draw = |t: f64, caption: &mut dyn FnMut(&mut Rgba, usize)| {
+            let f = self.frame(t);
+            let mut c = Rgba::filled(width, height, bg);
+            match &f.scene {
+                // A 3D frame: drawn square, in the middle of the picture.
+                Some(sc) => {
+                    let side = width.min(pic_h);
+                    let empty = Rgba::filled(1, 1, [128, 128, 128, 255]);
+                    let img = crate::stone::render3d(&sc.0, sc.1, stone.unwrap_or(&empty), side, o.background);
+                    let (ox, oy) = ((width - side) / 2, (pic_h - side) / 2);
+                    for y in 0..side {
+                        let src = (y * side * 4) as usize;
+                        let dst = (((y + oy) * width + ox) * 4) as usize;
+                        c.pixels[dst..dst + (side * 4) as usize]
+                            .copy_from_slice(&img.pixels[src..src + (side * 4) as usize]);
+                    }
+                }
+                None => paint_frame(&mut c, &f, stone, fit),
+            }
+            // The band under the picture: clear it again, then the words.
+            for p in c.pixels[(pic_h * width * 4) as usize..].chunks_exact_mut(4) {
+                p.copy_from_slice(&bg);
+            }
+            caption(&mut c, f.step);
+            c
+        };
+        let total = self.duration();
+        let fps = o.fps.clamp(2.0, 30.0);
+        let step = o.speed.clamp(0.25, 4.0) / fps;
+        let n = (total / step).ceil() as usize;
+        let samples: Vec<Rgba> = (0..=12).map(|k| draw(total * k as f64 / 12.0, &mut caption)).collect();
+        let mut g = crate::gif::GifWriter::new(width, height, &samples);
+        let delay = (100.0 / fps).round() as u32;
+        for k in 0..=n {
+            let t = (k as f64 * step).min(total);
+            let img = draw(t, &mut caption);
+            let d = if k == n {
+                delay + (o.hold_end * 100.0) as u32
+            } else {
+                delay
+            };
+            g.frame(&img, d);
+        }
+        g.finish()
     }
 }
 
@@ -762,13 +954,33 @@ fn cutters(out: &mut Vec<ToolShape>, x: f64, y: f64, d: f64, slide: f64) {
 /// A shaded wire along mm points: dark edge, body, highlight (as in the
 /// Wire Links drawing). `k` darkens it (wire behind the stem).
 pub(crate) fn wire(out: &mut Vec<WireStroke>, pts_mm: &[(f64, f64)], closed: bool, d_mm: f64, rgb: [u8; 3], k: f64) {
-    let px = |dy: f64| -> Vec<(f64, f64)> { pts_mm.iter().map(|&(x, y)| (x * PX_PER_MM, (y + dy) * PX_PER_MM)).collect() };
+    let px = |dy: f64| -> Vec<(f64, f64)> {
+        pts_mm
+            .iter()
+            .map(|&(x, y)| (x * PX_PER_MM, (y + dy) * PX_PER_MM))
+            .collect()
+    };
     let shade = |f: f64| rgb.map(|c| (c as f64 * f * k).min(255.0) as u8);
     let light = rgb.map(|c| ((c as f64 + (255.0 - c as f64) * 0.65) * k).min(255.0) as u8);
     let d = d_mm * PX_PER_MM;
-    out.push(WireStroke { points: px(0.0), closed, width: d, rgb: shade(0.55) });
-    out.push(WireStroke { points: px(0.0), closed, width: d * 0.72, rgb: shade(1.0) });
-    out.push(WireStroke { points: px(-d_mm * 0.16), closed, width: d * 0.24, rgb: light });
+    out.push(WireStroke {
+        points: px(0.0),
+        closed,
+        width: d,
+        rgb: shade(0.55),
+    });
+    out.push(WireStroke {
+        points: px(0.0),
+        closed,
+        width: d * 0.72,
+        rgb: shade(1.0),
+    });
+    out.push(WireStroke {
+        points: px(-d_mm * 0.16),
+        closed,
+        width: d * 0.24,
+        rgb: light,
+    });
 }
 
 fn fmt_mm(v: f64) -> String {
@@ -782,6 +994,33 @@ mod tests {
 
     fn anim(style: LoopStyle) -> LoopAnimation {
         LoopAnimation::new(&WireDesign::default(), style)
+    }
+
+    #[test]
+    fn animated_gif_of_a_loop() {
+        let a = Anim::Loop(anim(LoopStyle::Wrapped));
+        let o = GifOptions {
+            width: 200,
+            fps: 4.0,
+            speed: 2.0,
+            band: 20,
+            background: [255, 255, 255],
+            hold_end: 1.5,
+        };
+        let mut steps = Vec::new();
+        let g = a.gif(&o, None, |c, n| {
+            steps.push(n);
+            let end = c.pixels.len() - 4;
+            c.pixels[end..].copy_from_slice(&[0, 0, 0, 255]);
+        });
+        assert_eq!(&g[..6], b"GIF89a");
+        assert_eq!(u16::from_le_bytes([g[6], g[7]]), 200);
+        assert!(g.len() > 2000 && g.len() < 2_000_000, "{}", g.len());
+        // Every step's caption was written.
+        assert_eq!(*steps.iter().max().unwrap(), a.captions().len() - 1);
+        if let Ok(dir) = std::env::var("GIF_OUT") {
+            std::fs::write(format!("{dir}/loop.gif"), &g).unwrap();
+        }
     }
 
     #[test]
@@ -808,7 +1047,11 @@ mod tests {
 
     /// The highest point of the wire in front, mm.
     fn top(f: &AnimFrame) -> f64 {
-        f.front.iter().flat_map(|s| s.points.iter()).map(|p| p.1 / PX_PER_MM).fold(f64::MAX, f64::min)
+        f.front
+            .iter()
+            .flat_map(|s| s.points.iter())
+            .map(|p| p.1 / PX_PER_MM)
+            .fold(f64::MAX, f64::min)
     }
 
     #[test]
@@ -837,7 +1080,10 @@ mod tests {
         for k in 0..50 {
             let f = a.frame(a.duration() * k as f64 / 50.0);
             for st in f.front.iter().chain(&f.back) {
-                assert!(st.points.iter().all(|&(x, y)| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3));
+                assert!(st
+                    .points
+                    .iter()
+                    .all(|&(x, y)| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3));
             }
         }
     }
@@ -852,7 +1098,10 @@ mod tests {
             // finished frame is exactly the part.
             let len = |f: &AnimFrame| {
                 let p = &f.front.first().or(f.back.first()).unwrap().points;
-                p.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>() / PX_PER_MM
+                p.windows(2)
+                    .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                    .sum::<f64>()
+                    / PX_PER_MM
             };
             let pa = PathAnimation::new(&part, Metal::Copper);
             // Formed wire plus as much unformed wire as is shown.
@@ -860,11 +1109,19 @@ mod tests {
             let first = (part.path_len() + pa.spare).min(pa.reach);
             assert!((start - first).abs() < 0.05, "{kind:?} {start}");
             let end = len(&a.frame(total));
-            let want = part.path_len() + if kind == PartKind::SpiralHeadPin { SPIRAL_STEM.min(pa.reach) } else { 0.0 };
+            let want = part.path_len()
+                + if kind == PartKind::SpiralHeadPin {
+                    SPIRAL_STEM.min(pa.reach)
+                } else {
+                    0.0
+                };
             assert!((end - want).abs() < 0.05, "{kind:?} {end} {want}");
             assert!(a.frame(total).tools.is_empty());
             // Some step shows a tool.
-            assert!((0..40).any(|k| !a.frame(total * k as f64 / 40.0).tools.is_empty()), "{kind:?}");
+            assert!(
+                (0..40).any(|k| !a.frame(total * k as f64 / 40.0).tools.is_empty()),
+                "{kind:?}"
+            );
             let b = a.bounds();
             assert!(b.2 > b.0 && b.3 > b.1);
         }
@@ -885,7 +1142,10 @@ mod tests {
         let at = |i: usize, frac: f64| a.step_start(i) + a.steps[i].secs * frac;
         let len = |f: &AnimFrame| {
             let p = &f.front[0].points;
-            p.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>() / PX_PER_MM
+            p.windows(2)
+                .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                .sum::<f64>()
+                / PX_PER_MM
         };
         let before = len(&a.frame(at(3, 0.2)));
         let after = len(&a.frame(at(3, 0.9)));

@@ -410,6 +410,8 @@ pub struct WireDesign {
     /// one hangs at every `dangle_every`-th join (0: none), counted out from
     /// the middle; on earrings and hoops `dangle_count` hang at the bottom.
     pub dangle: WireLink,
+    /// The Rings & Bangles tab's ring.
+    pub ring: crate::ring::WireRing,
     pub dangle_every: u32,
     pub dangle_count: u32,
     /// Hoops: across (inside), the hoop wire's gauge, beaded or wrapped, and
@@ -454,6 +456,7 @@ impl Default for WireDesign {
             stone: crate::stone::StoneWrap::default(),
             pendant: None,
             dangle: WireLink::default(),
+            ring: crate::ring::WireRing::default(),
             dangle_every: 0,
             dangle_count: 3,
             hoop_mm: 30.0,
@@ -694,6 +697,9 @@ impl WireDesign {
         let (a, b) = (before, self);
         if a.stone != b.stone {
             return b.stone.describe_change(&a.stone).to_string();
+        }
+        if a.ring != b.ring {
+            return b.ring.describe_change(&a.ring).to_string();
         }
         if a.pendant != b.pendant {
             return match &b.pendant {
@@ -2469,6 +2475,8 @@ impl WireDesign {
         }
         t += "\n";
         t += &self.stone.write();
+        t += "\n";
+        t += &self.ring.write();
         t
     }
 
@@ -2542,6 +2550,7 @@ impl WireDesign {
                     }
                 }
                 ("stone", k) => w.stone.set(k, v),
+                ("ring", k) => w.ring.set(k, v),
                 ("parts", "figure8_mm") => w.figure8_mm = num(w.figure8_mm).clamp(1.5, 12.0),
                 ("parts", "s_hook_mm") => w.shook_mm = num(w.shook_mm).clamp(8.0, 40.0),
                 ("parts", "hook_mm") => w.hook_mm = num(w.hook_mm).clamp(10.0, 40.0),
