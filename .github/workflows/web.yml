@@ -25,7 +25,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -39,7 +39,7 @@ jobs:
         run: trunk build --release --public-url ./
       - name: Zip it for your own web site
         run: cd beads-app/dist && zip -qr ../../BunchABeads-web.zip .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: BunchABeads-web
           path: BunchABeads-web.zip

@@ -18,7 +18,7 @@ jobs:
   web-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -38,7 +38,7 @@ jobs:
             name: macos
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Linux libraries needed by the window and file dialogs
         if: runner.os == 'Linux'
@@ -79,7 +79,7 @@ jobs:
           cp -R beads-app/web-samples dist/BAB_library
           tar -czf BunchABeads-${{ matrix.name }}.tar.gz -C dist .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: BunchABeads-${{ matrix.name }}
           path: BunchABeads-${{ matrix.name }}.*
