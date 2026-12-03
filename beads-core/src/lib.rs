@@ -16,6 +16,7 @@ pub mod pdf;
 pub mod render;
 pub mod rng;
 pub mod settings;
+pub mod stone;
 pub mod wire;
 pub mod wire_anim;
 pub mod wire_parts;

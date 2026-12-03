@@ -23,7 +23,7 @@
 <text x="150" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">or the web page</text>
 <rect x="270.0" y="276.0" width="300" height="84" rx="10" fill="#d6eaf8" stroke="#3a86b4" stroke-width="2"/>
 <text x="420" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">app.rs</text>
-<text x="420" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">all 14 tabs and buttons,</text>
+<text x="420" y="324.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">all 15 tabs and buttons,</text>
 <text x="420" y="342.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">undo and history, drawing</text>
 <rect x="590.0" y="276.0" width="220" height="84" rx="10" fill="#ffffff" stroke="#9a9a96" stroke-width="2"/>
 <text x="700" y="304.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">images.rs</text>
@@ -120,10 +120,11 @@
 <text x="1090" y="834.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">work done a little each frame</text>
 <text x="1090" y="852.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">sample photos downloaded</text>
 <text x="1090" y="870.1" font-size="13" font-weight="normal" fill="#333" text-anchor="middle">from web-samples</text>
-<rect x="595.0" y="845.0" width="250" height="70" rx="10" fill="#f6e3d6" stroke="#b8733e" stroke-width="2"/>
+<rect x="595.0" y="845.0" width="250" height="88" rx="10" fill="#f6e3d6" stroke="#b8733e" stroke-width="2"/>
 <text x="720" y="865.5" font-size="15" font-weight="bold" fill="#222" text-anchor="middle">wire.rs, wire_parts.rs</text>
 <text x="720" y="885.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">Wire Links and Wire Parts;</text>
 <text x="720" y="903.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">wire_anim.rs: Show Me How</text>
+<text x="720" y="921.5" font-size="12.5" font-weight="normal" fill="#333" text-anchor="middle">stone.rs, stone3d.rs: wraps, 3D</text>
 <path d="M845,966 L960,966 L960,943" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)" stroke-dasharray="7 5"/>
 <text x="835" y="971" font-size="13" font-weight="normal" fill="#555" text-anchor="end" font-style="italic">catalog.rs reads the bead folders through platform.rs</text>
 <path d="M1090,940 L1090,988" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>

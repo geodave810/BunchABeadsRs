@@ -804,7 +804,239 @@ pub fn render_with(spec: &BeadSpec, photo: Option<&Rgba>) -> Rgba {
     let mut rng = Rng::new(spec.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0xB5AD_4ECE_DA1C_E2A9);
     let (mask, n) = normals(spec, w, h, &mut rng);
     let surf = material(spec, w, h, &n, &mut rng, photo);
+    light(&mask, &n, &surf, w, h, out_w, out_h)
+}
 
+/// A cabochon seen from the front: a smooth dome inside `outline` (a closed
+/// polygon in mm, centred on 0, 0), `spec.width_mm` x `spec.height_mm`,
+/// with the spec's material and colours. `dome` is how high the dome is
+/// compared with its width (0.2 = low, 0.5 = high).
+pub fn render_cabochon(spec: &BeadSpec, outline: &[(f64, f64)], dome: f64) -> Rgba {
+    render_stone(spec, outline, dome, false)
+}
+
+/// A faceted stone (a briolette or faceted drop) seen from the front: the
+/// same rounded shape as a cabochon, cut into flat facets that each catch the
+/// light their own way.
+pub fn render_faceted(spec: &BeadSpec, outline: &[(f64, f64)], dome: f64) -> Rgba {
+    render_stone(spec, outline, dome, true)
+}
+
+fn render_stone(spec: &BeadSpec, outline: &[(f64, f64)], dome: f64, facets: bool) -> Rgba {
+    let (out_w, out_h) = spec.pixel_size();
+    let (w, h) = (out_w as usize * SS, out_h as usize * SS);
+    let mut rng = Rng::new(spec.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0xB5AD_4ECE_DA1C_E2A9);
+    // Polygon in sample pixels.
+    let sx = w as f64 / spec.width_mm;
+    let sy = h as f64 / spec.height_mm;
+    let poly: Vec<(f64, f64)> = outline
+        .iter()
+        .map(|&(x, y)| ((x + spec.width_mm / 2.0) * sx, (y + spec.height_mm / 2.0) * sy))
+        .collect();
+    // Which samples are on the stone: each row filled between the outline's crossings.
+    let mut mask = vec![0.0f32; w * h];
+    for y in 0..h {
+        let py = y as f64 + 0.5;
+        let mut xs: Vec<f64> = Vec::new();
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.1 > py) != (b.1 > py) {
+                xs.push(a.0 + (py - a.1) / (b.1 - a.1) * (b.0 - a.0));
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for pair in xs.chunks(2) {
+            if let [x0, x1] = *pair {
+                let from = (x0 - 0.5).ceil().max(0.0) as usize;
+                let to = ((x1 - 0.5).floor() as isize).min(w as isize - 1);
+                for x in from as isize..=to {
+                    mask[y * w + x as usize] = 1.0;
+                }
+            }
+        }
+    }
+    // Height: how far in from the edge, as a dome. Worked out on a coarser
+    // grid (one point per output pixel), smoothed so the ridges along the
+    // middle of long or pointed shapes don't show as creases, then spread
+    // over the samples.
+    let reach = (w.min(h) as f64) / 2.0;
+    let (cw, ch) = (out_w as usize + 1, out_h as usize + 1);
+    let mut coarse = vec![0.0f32; cw * ch];
+    for cy in 0..ch {
+        for cx in 0..cw {
+            let p = (cx as f64 * SS as f64, cy as f64 * SS as f64);
+            if !inside(&poly, p) {
+                continue;
+            }
+            let t = (1.0 - edge_distance(&poly, p) / reach).clamp(0.0, 1.0);
+            coarse[cy * cw + cx] = ((1.0 - t * t).max(0.0).sqrt() * dome * reach) as f32;
+        }
+    }
+    let r = ((cw.min(ch) as f64) * 0.06).max(1.0) as usize;
+    for _ in 0..3 {
+        coarse = box_blur(&coarse, cw, ch, r);
+    }
+    let mut height = vec![0.0f32; w * h];
+    for y in 0..h {
+        let fy = y as f64 / SS as f64;
+        let (y0, ty) = ((fy.floor() as usize).min(ch - 2), fy.fract() as f32);
+        for x in 0..w {
+            if mask[y * w + x] == 0.0 {
+                continue;
+            }
+            let fx = x as f64 / SS as f64;
+            let (x0, tx) = ((fx.floor() as usize).min(cw - 2), fx.fract() as f32);
+            let c = |xx: usize, yy: usize| coarse[yy * cw + xx];
+            let top = c(x0, y0) * (1.0 - tx) + c(x0 + 1, y0) * tx;
+            let bot = c(x0, y0 + 1) * (1.0 - tx) + c(x0 + 1, y0 + 1) * tx;
+            height[y * w + x] = top * (1.0 - ty) + bot * ty;
+        }
+    }
+    let mut n = vec![[0.0f32, 0.0, 1.0]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if mask[y * w + x] == 0.0 {
+                continue;
+            }
+            let at = |xx: usize, yy: usize| height[yy.min(h - 1) * w + xx.min(w - 1)];
+            let dx = at(x + 1, y) - at(x.saturating_sub(1), y);
+            let dy = at(x, y + 1) - at(x, y.saturating_sub(1));
+            let v = [-dx, -dy, 2.0];
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            n[y * w + x] = [v[0] / len, v[1] / len, v[2] / len];
+        }
+    }
+    if facets {
+        facet(&mut n, &mask, w, h, reach, spec.seed);
+    }
+    let surf = material(spec, w, h, &n, &mut rng, None);
+    light(&mask, &n, &surf, w, h, out_w, out_h)
+}
+
+/// Cuts a smooth surface into facets: rows of cells (offset like brickwork,
+/// a little uneven), each lit as one flat face, with a fine bright line
+/// where two facets meet.
+fn facet(n: &mut [[f32; 3]], mask: &[f32], w: usize, h: usize, reach: f64, seed: u64) {
+    let step = (reach * 0.42).max(4.0);
+    let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xFACE);
+    let (cols, rows) = (
+        (w as f64 / step).ceil() as usize + 2,
+        (h as f64 / step).ceil() as usize + 2,
+    );
+    let mut seeds = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let jx = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+            let jy = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+            let off = if r % 2 == 1 { 0.5 } else { 0.0 };
+            seeds.push((
+                (c as f64 - 1.0 + off + 0.3 * jx) * step,
+                (r as f64 - 1.0 + 0.3 * jy) * step,
+            ));
+        }
+    }
+    let flat: Vec<[f32; 3]> = seeds
+        .iter()
+        .map(|&(x, y)| {
+            let (xi, yi) = (
+                x.clamp(0.0, w as f64 - 1.0) as usize,
+                y.clamp(0.0, h as f64 - 1.0) as usize,
+            );
+            n[yi * w + xi]
+        })
+        .collect();
+    let mut out = n.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if mask[i] == 0.0 {
+                continue;
+            }
+            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let (c0, r0) = ((px / step) as isize + 1, (py / step) as isize + 1);
+            let (mut best, mut second, mut bi) = (f64::MAX, f64::MAX, 0usize);
+            for r in (r0 - 1).max(0)..=(r0 + 1).min(rows as isize - 1) {
+                for c in (c0 - 2).max(0)..=(c0 + 1).min(cols as isize - 1) {
+                    let k = r as usize * cols + c as usize;
+                    let (sx, sy) = seeds[k];
+                    let d = (sx - px).hypot(sy - py);
+                    if d < best {
+                        second = best;
+                        best = d;
+                        bi = k;
+                    } else if d < second {
+                        second = d;
+                    }
+                }
+            }
+            // Each facet leans the way the surface does under its seed, a
+            // little more steeply, so neighbours differ.
+            let f = flat[bi];
+            let mut v = [f[0] * 1.35, f[1] * 1.35, f[2]];
+            if second - best < 1.2 {
+                v = [v[0] * 0.6, v[1] * 0.6, v[2]];
+            }
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+            out[i] = [v[0] / len, v[1] / len, v[2] / len];
+        }
+    }
+    n.copy_from_slice(&out);
+}
+
+/// A box blur, `r` samples each way, across then down.
+fn box_blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let pass = |src: &[f32], len: usize, count: usize, at: &dyn Fn(usize, usize) -> usize| -> Vec<f32> {
+        let mut out = vec![0.0f32; src.len()];
+        for line in 0..count {
+            let mut sum = 0.0f32;
+            let get = |i: isize| -> f32 { src[at(line, i.clamp(0, len as isize - 1) as usize)] };
+            for i in -(r as isize)..=(r as isize) {
+                sum += get(i);
+            }
+            for i in 0..len {
+                out[at(line, i)] = sum / (2 * r + 1) as f32;
+                sum += get(i as isize + r as isize + 1) - get(i as isize - r as isize);
+            }
+        }
+        out
+    };
+    let across = pass(v, w, h, &|line, i| line * w + i);
+    pass(&across, h, w, &|line, i| i * w + line)
+}
+
+/// Is `p` inside the polygon?
+fn inside(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// Distance from `p` to the nearest edge of the polygon.
+fn edge_distance(poly: &[(f64, f64)], p: (f64, f64)) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 {
+                (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// Lights a surface and shrinks the supersampled picture to its final size.
+fn light(mask: &[f32], n: &[[f32; 3]], surf: &Surface, w: usize, h: usize, out_w: u32, out_h: u32) -> Rgba {
     let l = {
         let v = [-0.45f32, -0.65, 0.62];
         let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();

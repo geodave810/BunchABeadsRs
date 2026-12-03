@@ -1,14 +1,19 @@
-# Builds the web version and publishes it on GitHub Pages.
-# One-time setup on GitHub: Settings > Pages > Source: "GitHub Actions".
+# Builds the web version (WebAssembly).
+# - On a version tag (e.g. v0.26.0): attaches BunchABeads-web.zip to that
+#   GitHub Release (unzip it into a folder on your own web site), and
+#   publishes it on GitHub Pages if Pages is turned on.
+# - By hand (Actions > Web version > Run workflow): builds it, keeps the zip
+#   with the run (Artifacts), and publishes it on GitHub Pages if turned on.
+# GitHub Pages, one-time setup: Settings > Pages > Source: "GitHub Actions".
 name: Web version
 
 on:
-  # Only when started by hand: Actions > Web version > Run workflow.
-  # (To publish it with every release too, add:  push: tags: ["v*"] )
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # to attach the zip to the Release
   pages: write
   id-token: write
 
@@ -32,13 +37,27 @@ jobs:
         working-directory: beads-app
         # "./" lets the same files work in any folder of any web site.
         run: trunk build --release --public-url ./
+      - name: Zip it for your own web site
+        run: cd beads-app/dist && zip -qr ../../BunchABeads-web.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BunchABeads-web
+          path: BunchABeads-web.zip
+      - name: Attach to the GitHub Release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: BunchABeads-web.zip
       - uses: actions/upload-pages-artifact@v3
         with:
           path: beads-app/dist
 
+  # Publishing on GitHub Pages only works once Pages is turned on (see the top);
+  # until then this step fails without stopping the rest.
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    continue-on-error: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

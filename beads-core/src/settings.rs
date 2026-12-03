@@ -118,6 +118,9 @@ pub struct Settings {
     /// necklace length (x right, y down) from the middle.
     pub hand_left: (f64, f64),
     pub hand_right: (f64, f64),
+    /// The Arc and Circular Design tabs show the Wire Links chain instead of
+    /// the strung design.
+    pub show_wire: bool,
 }
 
 /// Where the hands start in the Hanging view.
@@ -161,6 +164,7 @@ impl Default for Settings {
             currency: "$".into(),
             arc_hanging: true,
             arc_angle: 200.0,
+            show_wire: false,
             hand_left: DEFAULT_HAND_LEFT,
             hand_right: DEFAULT_HAND_RIGHT,
         }
@@ -277,6 +281,7 @@ impl Settings {
             ("arc", "angle") => self.arc_angle = v.parse::<f64>().map_or(self.arc_angle, |a| a.clamp(10.0, 360.0)),
             ("arc", "left_hand") => self.hand_left = parse_pair(v).unwrap_or(self.hand_left),
             ("arc", "right_hand") => self.hand_right = parse_pair(v).unwrap_or(self.hand_right),
+            ("arc", "show") => self.show_wire = v.trim().eq_ignore_ascii_case("wire"),
             _ => {} // unknown keys are ignored
         }
     }
@@ -383,6 +388,8 @@ impl Settings {
              ; hand positions as fractions of the necklace length: x, y (y down)\n\
              left_hand = {}, {}\n\
              right_hand = {}, {}\n\
+             ; necklace (the strung design) or wire (the Wire Links chain), on the Arc and Circular Design tabs\n\
+             show = {}\n\
              \n\
              [Screen]\n\
              ; auto (fit the screen) or a size in percent, 50 to 200\n\
@@ -419,6 +426,7 @@ impl Settings {
             self.hand_left.1,
             self.hand_right.0,
             self.hand_right.1,
+            if self.show_wire { "wire" } else { "necklace" },
             if self.screen_scale == 0 {
                 "auto".to_string()
             } else {
@@ -478,6 +486,7 @@ mod tests {
         s.arc_hanging = false;
         s.arc_angle = 230.0;
         s.hand_left = (-0.25, 0.125);
+        s.show_wire = true;
         s.screen_scale = 80;
         let text = s.to_ini();
         assert!(!Settings::is_legacy(&text));

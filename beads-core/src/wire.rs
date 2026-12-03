@@ -17,7 +17,7 @@ use crate::catalog::{px_to_inches, BeadCatalog, PX_PER_MM};
 use crate::design::{placed, ClaspView, Parts, Piece, Placed};
 use crate::render::{Fit, Rgba};
 use crate::wire_parts::{Part, PartKind};
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 /// Most links a pattern can hold, and most beads on one link.
 pub const MAX_LINKS: usize = 8;
@@ -328,7 +328,32 @@ pub enum WireMode {
     Chain,
     /// The links once, hanging from an ear wire; made as a pair.
     Earrings,
+    /// Hoop earrings: the links' beads on a wire hoop that goes through the
+    /// ear, closed with an eye and a catch; made as a pair.
+    Hoops,
 }
+
+/// Hoop earrings: beads threaded on the hoop, or bound to its outside with thin wire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoopStyle {
+    #[default]
+    Beaded,
+    Wrapped,
+}
+
+impl HoopStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            HoopStyle::Beaded => "Beaded (beads on the hoop)",
+            HoopStyle::Wrapped => "Wrapped (beads bound on with thin wire)",
+        }
+    }
+}
+
+/// The dangle's place in `WireDesign`'s bead lists (beside the links' 0, 1, 2…).
+pub const DANGLE: usize = 99;
+/// Most dangles in a cluster (earrings) or on a hoop.
+pub const MAX_DANGLES: u32 = 5;
 
 /// One link: beads on one piece of wire, in order (left to right, or top to bottom).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -376,6 +401,24 @@ pub struct WireDesign {
     pub eye_mm: f64,
     /// Toggle ring inside size, mm (the bar's length follows it).
     pub toggle_mm: f64,
+    /// Stone Wraps: the cabochon and its frame.
+    pub stone: crate::stone::StoneWrap,
+    /// A pendant hanging from the middle of the chain (its name in the
+    /// pendant list), or none. Chains only.
+    pub pendant: Option<String>,
+    /// Bead dangles: beads on a head pin with a loop at the top. On a chain
+    /// one hangs at every `dangle_every`-th join (0: none), counted out from
+    /// the middle; on earrings and hoops `dangle_count` hang at the bottom.
+    pub dangle: WireLink,
+    pub dangle_every: u32,
+    pub dangle_count: u32,
+    /// Hoops: across (inside), the hoop wire's gauge, beaded or wrapped, and
+    /// the thin wrapping wire's gauge and turns between beads.
+    pub hoop_mm: f64,
+    pub hoop_gauge: u32,
+    pub hoop_style: HoopStyle,
+    pub wrap_gauge: u32,
+    pub wrap_turns: u32,
 }
 
 impl Default for WireDesign {
@@ -408,6 +451,16 @@ impl Default for WireDesign {
             eye_kind: EyeKind::Figure8,
             eye_mm: 5.0,
             toggle_mm: 12.0,
+            stone: crate::stone::StoneWrap::default(),
+            pendant: None,
+            dangle: WireLink::default(),
+            dangle_every: 0,
+            dangle_count: 3,
+            hoop_mm: 30.0,
+            hoop_gauge: 20,
+            hoop_style: HoopStyle::Beaded,
+            wrap_gauge: 26,
+            wrap_turns: 4,
         }
     }
 }
@@ -476,7 +529,9 @@ impl WireDesign {
 
     /// The bead on a bead hook: the first bead of the first link.
     pub fn hook_bead(&self) -> Option<usize> {
-        self.used_links().first().and_then(|&i| self.links[i].beads.first().copied())
+        self.used_links()
+            .first()
+            .and_then(|&i| self.links[i].beads.first().copied())
     }
 
     /// The eye of a hook clasp.
@@ -501,13 +556,18 @@ impl WireDesign {
 
     /// The ear wire drawn (hand-made: 20 ga; bought: 21 ga).
     fn ear_part(&self) -> Part {
-        let g = if self.ear_wires == EarWireKind::Handmade { EAR_WIRE_GAUGE } else { 21 };
+        let g = if self.ear_wires == EarWireKind::Handmade {
+            EAR_WIRE_GAUGE
+        } else {
+            21
+        };
         Part::new(PartKind::EarWire, g, 0.0, 1.0)
     }
 
     /// The hand-made clasp in use, if any.
     pub fn handmade_clasp(&self) -> Option<ClaspKind> {
-        (self.mode == WireMode::Chain && self.use_clasp && self.clasp_kind != ClaspKind::Bought).then_some(self.clasp_kind)
+        (self.mode == WireMode::Chain && self.use_clasp && self.clasp_kind != ClaspKind::Bought)
+            .then_some(self.clasp_kind)
     }
 
     fn spiral_pin(&self) -> bool {
@@ -556,32 +616,104 @@ impl WireDesign {
     /// = the link's length puts it at the end). Returns false if nothing moved
     /// (the same place, out of range, or the target link is full).
     pub fn move_bead(&mut self, from_link: usize, from_idx: usize, to_link: usize, to_idx: usize) -> bool {
-        let (Some(from), Some(to)) = (self.links.get(from_link), self.links.get(to_link)) else {
+        let (Some(from), Some(to)) = (self.beads_of(from_link), self.beads_of(to_link)) else {
             return false;
         };
-        if from_idx >= from.beads.len() || to_idx > to.beads.len() {
+        if from_idx >= from.len() || to_idx > to.len() {
             return false;
         }
         if from_link == to_link {
             if to_idx == from_idx || to_idx == from_idx + 1 {
                 return false; // already there
             }
-            let b = self.links[from_link].beads.remove(from_idx);
+            let Some(v) = self.beads_mut(from_link) else {
+                return false;
+            };
+            let b = v.remove(from_idx);
             let at = if to_idx > from_idx { to_idx - 1 } else { to_idx };
-            self.links[from_link].beads.insert(at, b);
+            v.insert(at, b);
             return true;
         }
-        if to.beads.len() >= MAX_BEADS_PER_LINK {
+        if to.len() >= MAX_BEADS_PER_LINK {
             return false;
         }
-        let b = self.links[from_link].beads.remove(from_idx);
-        self.links[to_link].beads.insert(to_idx, b);
+        let Some(b) = self.beads_mut(from_link).map(|v| v.remove(from_idx)) else {
+            return false;
+        };
+        if let Some(v) = self.beads_mut(to_link) {
+            v.insert(to_idx, b);
+        }
         true
+    }
+
+    /// The beads of link `i`, or of the dangle (`DANGLE`).
+    pub fn beads_of(&self, i: usize) -> Option<&Vec<usize>> {
+        if i == DANGLE {
+            Some(&self.dangle.beads)
+        } else {
+            self.links.get(i).map(|l| &l.beads)
+        }
+    }
+    pub fn beads_mut(&mut self, i: usize) -> Option<&mut Vec<usize>> {
+        if i == DANGLE {
+            Some(&mut self.dangle.beads)
+        } else {
+            self.links.get_mut(i).map(|l| &mut l.beads)
+        }
+    }
+
+    /// Dangles in a cluster at the bottom of each earring, or on each hoop.
+    pub fn cluster(&self) -> usize {
+        if self.mode == WireMode::Chain || self.dangle.beads.is_empty() {
+            0
+        } else {
+            self.dangle_count.min(MAX_DANGLES) as usize
+        }
+    }
+
+    /// Which joins of a chain of `n_links` links get a dangle: every
+    /// `dangle_every`-th, counted out both ways from the middle join (not the
+    /// middle one itself when a pendant hangs there).
+    pub fn dangle_joins(&self, n_links: usize, pendant: bool) -> Vec<usize> {
+        if self.mode != WireMode::Chain || self.dangle_every == 0 || self.dangle.beads.is_empty() || n_links < 2 {
+            return Vec::new();
+        }
+        let n = n_links - 1;
+        let mid = (n_links / 2).saturating_sub(1) as i64;
+        let every = self.dangle_every as i64;
+        (0..n)
+            .filter(|&j| {
+                let k = j as i64 - mid;
+                k % every == 0 && !(pendant && k == 0)
+            })
+            .collect()
     }
 
     /// A short name for the change from `before` to `self`, for the undo History.
     pub fn describe_change(&self, before: &WireDesign) -> String {
         let (a, b) = (before, self);
+        if a.stone != b.stone {
+            return b.stone.describe_change(&a.stone).to_string();
+        }
+        if a.pendant != b.pendant {
+            return match &b.pendant {
+                Some(_) => "Wire: pendant".into(),
+                None => "Wire: no pendant".into(),
+            };
+        }
+        if a.dangle != b.dangle {
+            let (n0, n1) = (a.dangle.beads.len(), b.dangle.beads.len());
+            return format!(
+                "Wire: {} the dangle",
+                if n1 > n0 {
+                    "bead added to"
+                } else if n1 < n0 {
+                    "bead taken off"
+                } else {
+                    "changed"
+                }
+            );
+        }
         if a.links != b.links {
             if a.links.len() != b.links.len() {
                 return format!("Wire: {} links", b.links.len());
@@ -599,7 +731,16 @@ impl WireDesign {
             }
         }
         let name = if a.mode != b.mode {
-            "chain / earrings"
+            "chain / earrings / hoops"
+        } else if a.dangle_every != b.dangle_every || a.dangle_count != b.dangle_count {
+            "dangles"
+        } else if a.hoop_mm != b.hoop_mm
+            || a.hoop_gauge != b.hoop_gauge
+            || a.hoop_style != b.hoop_style
+            || a.wrap_gauge != b.wrap_gauge
+            || a.wrap_turns != b.wrap_turns
+        {
+            "hoops"
         } else if a.target_length_inches != b.target_length_inches || a.length_adjust != b.length_adjust {
             "length"
         } else if a.metal != b.metal {
@@ -662,9 +803,8 @@ impl WireDesign {
     /// Size of link `i`. `headpin`: made on a head pin (one loop at the top).
     pub fn link_size(&self, i: usize, cat: &BeadCatalog, headpin: bool) -> LinkSize {
         let beads_px: f64 = self
-            .links
-            .get(i)
-            .map_or(0.0, |l| l.beads.iter().map(|&b| cat.width_of(b)).sum());
+            .beads_of(i)
+            .map_or(0.0, |v| v.iter().map(|&b| cat.width_of(b)).sum());
         let end = self.neck() + self.loop_od();
         let beads_mm = beads_px / PX_PER_MM;
         if headpin && self.spiral_pin() {
@@ -711,13 +851,18 @@ impl WireDesign {
     /// The clasp used (index into `parts.clasps`), if any.
     fn clasp(&self, clasp: Option<usize>, parts: &Parts) -> Option<usize> {
         clasp.filter(|&c| {
-            self.use_clasp && self.clasp_kind == ClaspKind::Bought && self.mode == WireMode::Chain && c < parts.clasps.len()
+            self.use_clasp
+                && self.clasp_kind == ClaspKind::Bought
+                && self.mode == WireMode::Chain
+                && c < parts.clasps.len()
         })
     }
 
     /// What a hand-made clasp adds to a chain's length, px.
     fn handmade_clasp_px(&self, parts: &Parts) -> f64 {
-        let Some(&first) = self.used_links().first() else { return 0.0 };
+        let Some(&first) = self.used_links().first() else {
+            return 0.0;
+        };
         self.length_px(&[first], parts, None) - self.link_size(first, parts.beads, false).length_px
     }
 
@@ -749,7 +894,7 @@ impl WireDesign {
         if used.is_empty() {
             return Vec::new();
         }
-        if self.mode == WireMode::Earrings {
+        if self.mode != WireMode::Chain {
             return used;
         }
         let clasp_px = match self.clasp(clasp, parts) {
@@ -787,6 +932,10 @@ impl WireDesign {
         if seq.is_empty() {
             return 0.0;
         }
+        if self.mode == WireMode::Hoops {
+            let mut scratch = WireDrawing::default();
+            return self.draw_hoop(&mut scratch, parts, seq, 0.0);
+        }
         if self.mode == WireMode::Earrings || self.handmade_clasp().is_some() {
             // Walk the drawing, so the length always matches what is shown.
             let mut scratch = WireDrawing::default();
@@ -814,7 +963,7 @@ impl WireDesign {
     }
 
     fn is_headpin(&self, k: usize, len: usize) -> bool {
-        self.mode == WireMode::Earrings && self.headpin && k + 1 == len
+        self.mode == WireMode::Earrings && self.headpin && self.cluster() == 0 && k + 1 == len
     }
 
     /// Number of jump rings or figure-8s for one piece: between links, plus one
@@ -826,6 +975,7 @@ impl WireDesign {
         }
         match (self.mode, self.handmade_clasp()) {
             (WireMode::Earrings, _) => n_links,
+            (WireMode::Hoops, _) => 0,
             (WireMode::Chain, Some(ClaspKind::SHook)) => n_links,
             (WireMode::Chain, Some(_)) => n_links + 1,
             (WireMode::Chain, _) => n_links - 1 + if has_clasp { 2 } else { 0 },
@@ -833,7 +983,12 @@ impl WireDesign {
     }
 
     fn wire_name(&self, gauge: u32) -> String {
-        format!("Wire {}ga {} {}", gauge, self.metal.key(), self.temper.label().replace(' ', "-"))
+        format!(
+            "Wire {}ga {} {}",
+            gauge,
+            self.metal.key(),
+            self.temper.label().replace(' ', "-")
+        )
     }
 
     /// Everything needed to make the piece.
@@ -843,6 +998,9 @@ impl WireDesign {
         let mut r = WireReport::default();
         if seq.is_empty() {
             return r;
+        }
+        if self.mode == WireMode::Hoops {
+            return self.hoop_report(parts, &seq);
         }
         let pieces = if self.mode == WireMode::Earrings { 2 } else { 1 };
         let length_in = px_to_inches(self.length_px(&seq, parts, clasp));
@@ -914,7 +1072,24 @@ impl WireDesign {
         for (_, n, part) in &made {
             add_wire(part.gauge, part.wire_mm() * *n as f64);
         }
-        let rings = if self.connector == Connector::JumpRing { n_conn } else { 0 };
+        // Dangles: their beads, and a head pin each (or wire for a spiral one).
+        let has_pendant = self.pendant_index(parts).is_some() && seq.len() >= 2;
+        let n_dangles = match self.mode {
+            WireMode::Chain => self.dangle_joins(seq.len(), has_pendant).len(),
+            _ => self.cluster() * pieces,
+        };
+        let dangle_need = self.link_size(DANGLE, cat, true).wire_mm;
+        if n_dangles > 0 {
+            if self.spiral_pin() {
+                add_wire(self.gauge, dangle_need * n_dangles as f64);
+            }
+            self.add_dangle_items(&mut r, cat, n_dangles, dangle_need);
+        }
+        let rings = if self.connector == Connector::JumpRing {
+            n_conn
+        } else {
+            0
+        };
         let wire_in: f64 = wire.iter().map(|w| w.1).sum::<f64>() / 25.4;
         let main_in = wire[0].1 / 25.4;
         r.wire_inches = wire_in;
@@ -958,11 +1133,18 @@ impl WireDesign {
         if let Some(c) = self.clasp(clasp, parts) {
             r.items.push((1, format!("{} (clasp)", parts.clasps[c].name)));
         }
+        let pendant = self.pendant_index(parts).filter(|_| seq.len() >= 2);
+        if let Some(p) = pendant {
+            r.items.push((
+                1,
+                format!("{} (pendant)", parts.pendants.get(p).map_or("", |b| b.name.as_str())),
+            ));
+        }
 
         // Summary lines.
         let what = match self.mode {
             WireMode::Chain => "Finished length",
-            WireMode::Earrings => "Drop (each earring)",
+            WireMode::Earrings | WireMode::Hoops => "Drop (each earring)",
         };
         r.summary
             .push(format!("{what}: {:.2} in ({:.1} cm)", length_in, length_in * 2.54));
@@ -975,8 +1157,12 @@ impl WireDesign {
             self.metal.in_text()
         ));
         for &(g, mm) in wire.iter().skip(1) {
-            r.summary
-                .push(format!("  and {:.1} in of {} ga ({:.2} mm) for the hand-made parts", mm / 25.4, g, gauge_mm(g)));
+            r.summary.push(format!(
+                "  and {:.1} in of {} ga ({:.2} mm) for the hand-made parts",
+                mm / 25.4,
+                g,
+                gauge_mm(g)
+            ));
         }
         r.summary.push(format!(
             "Links: {}{}, {} loops, {} ({} mm inside)",
@@ -1025,6 +1211,10 @@ impl WireDesign {
             ));
         }
 
+        if n_dangles > 0 {
+            r.cut_list.push(self.dangle_cut(n_dangles, dangle_need));
+        }
+
         // Instructions.
         let mut step = 0;
         let mut s = |r: &mut WireReport, t: String| {
@@ -1045,9 +1235,16 @@ impl WireDesign {
         };
         let pieces_to_cut = cuts.iter().map(|c| c.1).sum::<usize>()
             + made.iter().map(|m| m.1).sum::<usize>()
-            + if headpin_text.is_some() && self.spiral_pin() { pieces } else { 0 };
+            + if headpin_text.is_some() && self.spiral_pin() {
+                pieces
+            } else {
+                0
+            };
         if pieces_to_cut > 0 {
-            s(&mut r, format!("Cut the wire as in the cut list ({pieces_to_cut} pieces)."));
+            s(
+                &mut r,
+                format!("Cut the wire as in the cut list ({pieces_to_cut} pieces)."),
+            );
         }
         if !made.is_empty() || (headpin_text.is_some() && self.spiral_pin()) {
             // In a sentence: "figure-8 links", "hook clasp", but "S-hook clasp".
@@ -1093,6 +1290,50 @@ impl WireDesign {
                 );
             }
         }
+        if n_dangles > 0 {
+            let pin = if self.spiral_pin() {
+                "a spiral head pin"
+            } else {
+                "a head pin"
+            };
+            let how = match self.loop_style {
+                LoopStyle::Wrapped => "a wrapped loop at the top, hooked on before you wrap it closed",
+                LoopStyle::Simple => "a simple loop at the top, opened sideways to hook it on",
+            };
+            let place = match self.mode {
+                WireMode::Chain => {
+                    let at = if self.dangle_every == 1 {
+                        "at every join".to_string()
+                    } else {
+                        format!(
+                            "at every {} join, counting out from the middle",
+                            ordinal(self.dangle_every as usize)
+                        )
+                    };
+                    let on = match self.connector {
+                        Connector::Direct => "round the two loops where the links meet",
+                        Connector::JumpRing => "on the jump ring",
+                        Connector::Figure8 => "on the figure-8",
+                    };
+                    format!(
+                        "{at}, {on}{}",
+                        if has_pendant {
+                            " (the middle one has the pendant)"
+                        } else {
+                            ""
+                        }
+                    )
+                }
+                _ => format!(
+                    "{} on the bottom loop of each earring, before you close it",
+                    self.cluster()
+                ),
+            };
+            s(
+                &mut r,
+                format!("Dangles: make {n_dangles}. Thread the dangle's beads onto {pin} and make {how}. Hang them {place}."),
+            );
+        }
         match self.mode {
             WireMode::Chain if self.clasp(clasp, parts).is_some() => {
                 s(&mut r, "Attach the clasp halves to the end loops.".into())
@@ -1122,6 +1363,19 @@ impl WireDesign {
                 }
                 s(&mut r, "Open the ear wire's loop sideways, hook the top link on and close it. Make the second earring the same way.".into());
             }
+            WireMode::Hoops => {}
+        }
+        if pendant.is_some() {
+            let k = seq.len() / 2;
+            s(
+                &mut r,
+                format!(
+                    "Pendant: before closing the chain, thread it through the pendant's bail and slide the pendant to the middle, where the {} and {} links meet (counting from one end){}.",
+                    ordinal(k),
+                    ordinal(k + 1),
+                    if seq.len() % 2 == 1 { " (with an odd number of links it hangs a little to one side: add or take off a link to centre it)" } else { "" }
+                ),
+            );
         }
         if self.temper == Temper::DeadSoft {
             s(
@@ -1151,13 +1405,49 @@ impl WireDesign {
                         let half = total * spread.clamp(0.1, 1.0) / 2.0;
                         PathMap::Hanging(Catenary::new((-half, 0.0), (half, 0.0), total))
                     }
+                    WireView::Held(l, r) => PathMap::Hanging(Catenary::new(
+                        (l.0 * total, l.1 * total),
+                        (r.0 * total, r.1 * total),
+                        total,
+                    )),
+                    WireView::Arc(deg) => {
+                        let theta = deg.clamp(1.0, 360.0).to_radians();
+                        PathMap::Arc {
+                            radius: total / theta,
+                            theta,
+                            cx: 0.0,
+                            cy: 0.0,
+                        }
+                    }
                 };
                 let mut pen = Pen {
                     map,
                     dr: &mut dr,
                     metal: self.metal,
                 };
-                self.draw_chain(&mut pen, &seq, parts, clasp);
+                let (_, joins) = self.draw_chain_joins(&mut pen, &seq, parts, clasp);
+                // The pendant hangs upright from where the middle two links meet.
+                let middle = (seq.len() / 2).checked_sub(1).and_then(|k| joins.get(k));
+                let pendant = self.pendant_index(parts).filter(|_| middle.is_some());
+                // Dangles hang straight down from their joins.
+                for j in self.dangle_joins(seq.len(), pendant.is_some()) {
+                    if let Some(&at) = joins.get(j) {
+                        let (x, y, _) = map.at(at, 0.0);
+                        self.draw_dangle(&mut dr, cat, x, y, 90.0);
+                    }
+                }
+                if let (Some(p), Some(&at)) = (pendant, middle) {
+                    let (x, y, _) = map.at(at, 0.0);
+                    if let Some(pl) = placed(Piece::Pendant(p), parts, x, y, 0.0) {
+                        dr.pieces.push(pl);
+                    }
+                }
+            }
+            WireMode::Hoops => {
+                let gap = self.hoop_mm.clamp(10.0, 80.0) * PX_PER_MM + 14.0 * PX_PER_MM;
+                for e in 0..2 {
+                    self.draw_hoop(&mut dr, parts, &seq, e as f64 * gap);
+                }
             }
             WireMode::Earrings => {
                 let widest = seq
@@ -1166,7 +1456,16 @@ impl WireDesign {
                     .filter_map(|&b| cat.get(b))
                     .map(|b| b.height_px as f64)
                     .fold(EAR_WIRE_WIDTH * PX_PER_MM, f64::max);
-                let gap = widest + 12.0 * PX_PER_MM;
+                // A cluster of dangles fans out: leave room for it.
+                let fan = if self.cluster() > 1 {
+                    2.0 * self.link_size(DANGLE, cat, true).length_px
+                        * (self.fan_step(cat) / 2.0 * (self.cluster() - 1) as f64)
+                            .to_radians()
+                            .sin()
+                } else {
+                    0.0
+                };
+                let gap = widest.max(fan) + 12.0 * PX_PER_MM;
                 for e in 0..2 {
                     let mut pen = Pen {
                         map: PathMap::Vertical(e as f64 * gap),
@@ -1180,8 +1479,413 @@ impl WireDesign {
         dr
     }
 
+    /// The dangles' beads and head pins in the material list.
+    fn add_dangle_items(&self, r: &mut WireReport, cat: &BeadCatalog, n: usize, need_mm: f64) {
+        for &b in &self.dangle.beads {
+            let Some(info) = cat.get(b) else { continue };
+            match r.items.iter_mut().find(|(_, x)| *x == info.name) {
+                Some(e) => e.0 += n,
+                None => r.items.push((n, info.name.clone())),
+            }
+        }
+        if !self.spiral_pin() {
+            r.items.push((n, self.headpin_name(need_mm / 25.4)));
+        }
+    }
+
+    /// A bought head pin long enough for `need_in` inches.
+    fn headpin_name(&self, need_in: f64) -> String {
+        match HEAD_PIN_INCHES.iter().find(|&&l| l >= need_in) {
+            Some(l) => format!("HeadPin {}in {}ga {}", fmt_num(*l), self.gauge, self.metal.key()),
+            None => format!(
+                "HeadPin {}ga {} (make from {:.1} in of wire)",
+                self.gauge,
+                self.metal.key(),
+                need_in
+            ),
+        }
+    }
+
+    fn dangle_cut(&self, n: usize, need_mm: f64) -> String {
+        if self.spiral_pin() {
+            format!(
+                "Dangles (spiral head pins): cut {n} x {:.2} in ({:.0} mm)",
+                need_mm / 25.4,
+                need_mm
+            )
+        } else {
+            format!(
+                "Dangles: {n} x {} - needs {:.2} in",
+                self.headpin_name(need_mm / 25.4),
+                need_mm / 25.4
+            )
+        }
+    }
+
+    /// Draws a dangle hanging from (x, y) towards `angle` degrees (90 = straight
+    /// down), its loop round that point. Returns its lowest point's y.
+    fn draw_dangle(&self, dr: &mut WireDrawing, cat: &BeadCatalog, x: f64, y: f64, angle: f64) -> f64 {
+        let mut pen = Pen {
+            map: PathMap::Ray { x, y, a: angle },
+            dr,
+            metal: self.metal,
+        };
+        let start = -1.5 * self.d();
+        let end = self.link(&mut pen, DANGLE, cat, start, false, true);
+        y + end * angle.to_radians().sin()
+    }
+
+    /// Degrees between neighbouring dangles in a cluster: enough for their
+    /// first beads to sit side by side, within reason.
+    fn fan_step(&self, cat: &BeadCatalog) -> f64 {
+        let first = self.dangle.beads.first().copied();
+        let h = self
+            .dangle
+            .beads
+            .iter()
+            .filter_map(|&b| cat.get(b))
+            .map(|b| b.height_px as f64)
+            .fold(0.0, f64::max);
+        let reach = self.loop_od() + self.neck() + first.map_or(0.0, |b| cat.width_of(b) / 2.0);
+        (h * 0.85 / reach.max(1.0))
+            .clamp(0.0, 1.0)
+            .asin()
+            .to_degrees()
+            .clamp(12.0, 30.0)
+    }
+
+    /// A cluster of `n` dangles fanned out below (x, y); returns the lowest point.
+    fn draw_cluster(&self, dr: &mut WireDrawing, cat: &BeadCatalog, x: f64, y: f64, n: usize) -> f64 {
+        let step = self.fan_step(cat);
+        let mut low = y;
+        // The outer ones first, so the middle one is in front.
+        let mut order: Vec<usize> = (0..n).collect();
+        let mid = (n as f64 - 1.0) / 2.0;
+        order.sort_by(|&a, &b| (b as f64 - mid).abs().total_cmp(&(a as f64 - mid).abs()));
+        for k in order {
+            let a = 90.0 + (k as f64 - mid) * step;
+            low = low.max(self.draw_dangle(dr, cat, x, y, a));
+        }
+        low
+    }
+
+    fn hoop_d(&self) -> f64 {
+        gauge_mm(self.hoop_gauge) * PX_PER_MM
+    }
+
+    /// Draws one hoop earring, its top at y = 0 and centred on x = `cx`.
+    /// Returns its lowest point (the drop).
+    fn draw_hoop(&self, dr: &mut WireDrawing, parts: &Parts, seq: &[usize], cx: f64) -> f64 {
+        let cat = parts.beads;
+        let hd = self.hoop_d();
+        let wd = gauge_mm(self.wrap_gauge) * PX_PER_MM;
+        let r = (self.hoop_mm.clamp(10.0, 80.0) * PX_PER_MM + hd) / 2.0;
+        let map = PathMap::Arc {
+            radius: r,
+            theta: TAU,
+            cx,
+            cy: r,
+        };
+        let total = TAU * r;
+        let wrapped = self.hoop_style == HoopStyle::Wrapped;
+        // The eye: a small loop rolled at the left end, at the top; the right
+        // end runs past the top and turns up through it (the catch).
+        let re = (2.0 * PX_PER_MM + hd) / 2.0;
+        let eye = (cx - 1.3 * re, -0.6 * re);
+        let s0 = (2.4 * re / r).min(0.5) * r;
+        let s1 = total - 0.3 * re;
+        {
+            let mut pen = Pen {
+                map,
+                dr: &mut *dr,
+                metal: self.metal,
+            };
+            let n = 180;
+            let pts: Vec<(f64, f64)> = (0..=n).map(|k| (s0 + (s1 - s0) * k as f64 / n as f64, 0.0)).collect();
+            pen.wire(pts, false, hd, true);
+        }
+        {
+            let mut flat = Pen {
+                map: PathMap::Straight,
+                dr: &mut *dr,
+                metal: self.metal,
+            };
+            let ring: Vec<(f64, f64)> = (0..32)
+                .map(|k| {
+                    let a = TAU * k as f64 / 32.0;
+                    (eye.0 + re * a.cos(), eye.1 + re * a.sin())
+                })
+                .collect();
+            flat.wire(ring, true, hd, false);
+            let (ex, ey, _) = map.at(s1, 0.0);
+            flat.wire(vec![(ex, ey), (eye.0, ey), (eye.0, eye.1 - 1.9 * re)], false, hd, false);
+        }
+
+        // What goes along the bottom: beads, dangles' loops, and (wrapped) the turns between.
+        #[derive(Clone, Copy)]
+        enum It {
+            Bead(usize),
+            Dangle,
+            Turns,
+        }
+        let beads: Vec<usize> = seq.iter().flat_map(|&i| self.links[i].beads.iter().copied()).collect();
+        let m = beads.len();
+        let nd = self.cluster();
+        // Each dangle goes in the slot (before bead k, k = 0..=m) nearest the middle.
+        let mut slots: Vec<usize> = (0..=m).collect();
+        slots.sort_by(|&a, &b| {
+            let c = m as f64 / 2.0;
+            (a as f64 - c).abs().total_cmp(&(b as f64 - c).abs()).then(a.cmp(&b))
+        });
+        let mut per_slot = vec![0usize; m + 1];
+        for k in 0..nd {
+            per_slot[slots[k % slots.len()]] += 1;
+        }
+        let mut items = Vec::new();
+        if wrapped && m > 0 {
+            items.push(It::Turns);
+        }
+        for k in 0..=m {
+            for _ in 0..per_slot[k] {
+                items.push(It::Dangle);
+            }
+            if k < m {
+                items.push(It::Bead(beads[k]));
+                if wrapped {
+                    items.push(It::Turns);
+                }
+            }
+        }
+        let turns_len = self.wrap_turns.max(1) as f64 * 1.1 * wd;
+        let dangle_len = self.loop_od() + 0.5 * PX_PER_MM;
+        let len = |it: &It| match *it {
+            It::Bead(b) => cat.width_of(b),
+            It::Dangle => dangle_len,
+            It::Turns => turns_len,
+        };
+        let span: f64 = items.iter().map(len).sum();
+        let mut s = total / 2.0 - span / 2.0;
+        let mut low = map.at(total / 2.0, hd / 2.0).1;
+        let (first, last) = (s, s + span);
+        let mut pen = Pen {
+            map,
+            dr: &mut *dr,
+            metal: self.metal,
+        };
+        let mut hangs = Vec::new();
+        for it in &items {
+            let l = len(it);
+            match *it {
+                It::Bead(b) => {
+                    // Threaded: on the hoop. Wrapped: sitting on its outside.
+                    let t = if wrapped {
+                        hd / 2.0 + cat.get(b).map_or(0.0, |i| i.height_px as f64) / 2.0 * 0.75
+                    } else {
+                        0.0
+                    };
+                    let (x, y, a) = map.at(s + l / 2.0, t);
+                    if let Some(p) = placed(Piece::Bead(b), parts, x, y, a) {
+                        low = low.max(y + cat.get(b).map_or(0.0, |i| i.height_px as f64) / 2.0);
+                        pen.dr.pieces.push(p);
+                    }
+                }
+                It::Dangle => hangs.push(map.at(s + l / 2.0, hd / 2.0)),
+                It::Turns => {
+                    let n = self.wrap_turns.max(1);
+                    for k in 0..n {
+                        let c = s + (k as f64 + 0.5) * 1.1 * wd;
+                        pen.wire(
+                            vec![
+                                (c - 0.45 * wd, -hd / 2.0 - wd / 2.0),
+                                (c + 0.45 * wd, hd / 2.0 + wd / 2.0),
+                            ],
+                            false,
+                            wd,
+                            false,
+                        );
+                    }
+                }
+            }
+            s += l;
+        }
+        if wrapped && m > 0 {
+            // The thin wire runs through the beads, along the outside of the hoop.
+            let t = hd / 2.0 + wd / 2.0;
+            let n = 60;
+            let pts = (0..=n)
+                .map(|k| (first + (last - first) * k as f64 / n as f64, t))
+                .collect();
+            pen.wire(pts, false, wd, true);
+        }
+        for (x, y, _) in hangs {
+            low = low.max(self.draw_dangle(dr, cat, x, y, 90.0));
+        }
+        low
+    }
+
+    /// Hoop earrings: what to buy, cut and do.
+    fn hoop_report(&self, parts: &Parts, seq: &[usize]) -> WireReport {
+        let cat = parts.beads;
+        let mut r = WireReport::default();
+        let pieces = 2;
+        let hd = gauge_mm(self.hoop_gauge);
+        let wd = gauge_mm(self.wrap_gauge);
+        let beads: Vec<usize> = seq.iter().flat_map(|&i| self.links[i].beads.iter().copied()).collect();
+        let mut scratch = WireDrawing::default();
+        let drop_in = px_to_inches(self.draw_hoop(&mut scratch, parts, seq, 0.0));
+        r.length_inches = drop_in;
+        for &b in &beads {
+            let Some(info) = cat.get(b) else { continue };
+            match r.items.iter_mut().find(|(_, n)| *n == info.name) {
+                Some(e) => e.0 += pieces,
+                None => r.items.push((pieces, info.name.clone())),
+            }
+        }
+        let wrapped = self.hoop_style == HoopStyle::Wrapped;
+        // The hoop: once round, the eye, the catch, and a little to trim.
+        let hoop_mm = PI * (self.hoop_mm + hd) + PI * (2.0 + hd) + 4.0 + 10.0;
+        let beads_mm: f64 = beads.iter().map(|&b| cat.width_of(b)).sum::<f64>() / PX_PER_MM;
+        let blocks = if beads.is_empty() { 0 } else { beads.len() + 1 };
+        let wrap_mm = if wrapped && blocks > 0 {
+            blocks as f64 * self.wrap_turns.max(1) as f64 * PI * (hd + wd) + beads_mm + 2.0 * 25.0
+        } else {
+            0.0
+        };
+        let n_dangles = self.cluster() * pieces;
+        let dangle_need = self.link_size(DANGLE, cat, true).wire_mm;
+        let mut wire: Vec<(u32, f64)> = vec![(self.hoop_gauge, hoop_mm * pieces as f64)];
+        let mut add_wire = |g: u32, mm: f64| match wire.iter_mut().find(|w| w.0 == g) {
+            Some(w) => w.1 += mm,
+            None => wire.push((g, mm)),
+        };
+        if wrap_mm > 0.0 {
+            add_wire(self.wrap_gauge, wrap_mm * pieces as f64);
+        }
+        if n_dangles > 0 && self.spiral_pin() {
+            add_wire(self.gauge, dangle_need * n_dangles as f64);
+        }
+        r.wire_inches = wire.iter().map(|w| w.1).sum::<f64>() / 25.4;
+        for &(g, mm) in &wire {
+            let kind = if g == self.hoop_gauge && mm > 0.0 && g != self.wrap_gauge {
+                "Half-hard".to_string()
+            } else if wrapped && g == self.wrap_gauge {
+                "Dead-soft".to_string()
+            } else {
+                self.temper.label().replace(' ', "-")
+            };
+            r.items.push((
+                (mm / 25.4).ceil() as usize,
+                format!("Wire {}ga {} {} (inches)", g, self.metal.key(), kind),
+            ));
+        }
+        if n_dangles > 0 {
+            self.add_dangle_items(&mut r, cat, n_dangles, dangle_need);
+        }
+        r.summary.push(format!(
+            "Drop (each earring): {:.2} in ({:.1} cm)",
+            drop_in,
+            drop_in * 2.54
+        ));
+        r.summary.push(format!(
+            "Hoops: {} mm across, {} ga ({:.2} mm) half hard {}, {}",
+            fmt_num(self.hoop_mm),
+            self.hoop_gauge,
+            hd,
+            self.metal.in_text(),
+            if wrapped { "beads bound on" } else { "beads threaded on" }
+        ));
+        if wrapped {
+            r.summary.push(format!(
+                "Wrapping wire: {} ga ({:.2} mm) dead soft, {} turns between beads",
+                self.wrap_gauge, wd, self.wrap_turns
+            ));
+        }
+        r.cut_list.push(format!(
+            "Hoops: cut {pieces} x {:.2} in ({:.0} mm) of {} ga",
+            hoop_mm / 25.4,
+            hoop_mm,
+            self.hoop_gauge
+        ));
+        if wrap_mm > 0.0 {
+            r.cut_list.push(format!(
+                "Wrapping wire: cut {pieces} x {:.2} in ({:.0} mm) of {} ga",
+                wrap_mm / 25.4,
+                wrap_mm,
+                self.wrap_gauge
+            ));
+        }
+        if n_dangles > 0 {
+            r.cut_list.push(self.dangle_cut(n_dangles, dangle_need));
+        }
+        let mut step = 0;
+        let mut s = |t: String| {
+            step += 1;
+            r.steps.push(format!("{step}. {t}"));
+        };
+        s("Cut the wire as in the cut list and straighten it.".into());
+        s(format!(
+            "At one end of a hoop wire, roll a small loop about 2 mm across: the eye. Bend the wire round something {} mm across (a jar, a marker, a ring mandrel) into a circle, the eye at the top.",
+            fmt_num(self.hoop_mm)
+        ));
+        if n_dangles > 0 {
+            let pin = if self.spiral_pin() {
+                "a spiral head pin"
+            } else {
+                "a head pin"
+            };
+            s(format!(
+                "Make {} dangles for each hoop: the dangle's beads on {pin}, with a {} loop at the top{}.",
+                self.cluster(),
+                if self.loop_style == LoopStyle::Wrapped {
+                    "wrapped"
+                } else {
+                    "simple"
+                },
+                if wrapped {
+                    ", made round the hoop between the beads before you wrap it closed"
+                } else {
+                    " (threaded on the hoop with the beads)"
+                }
+            ));
+        }
+        if wrapped {
+            s(format!(
+                "Anchor the thin wire with {} tight turns where the beads start. Thread a bead on it, lay the bead against the outside of the hoop and wrap {} turns after it. Repeat for each bead, the bead row centred at the bottom; trim the ends on the inside and press them flat.",
+                self.wrap_turns, self.wrap_turns
+            ));
+        } else if !beads.is_empty() {
+            s(format!(
+                "Thread the beads on{} and slide them to the bottom of the hoop.",
+                if n_dangles > 0 {
+                    " (the dangles' loops between them, in the middle)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        s("Bend the last 3 mm of the other end up at a right angle: it goes through your ear and hooks into the eye to close. File the end smooth.".into());
+        s("Squeeze the hoop round the mandrel again (or tumble it) to harden it and keep it round. Make the second hoop the same way.".into());
+        r
+    }
+
+    /// The pendant hanging from the chain (its number in the pendant list), if
+    /// one is chosen, it's in the list, and this is a chain.
+    pub fn pendant_index(&self, parts: &Parts) -> Option<usize> {
+        if self.mode != WireMode::Chain {
+            return None;
+        }
+        self.pendant.as_deref().and_then(|n| parts.pendants.find_by_name(n))
+    }
+
     /// Draws the chain from s = 0; returns where it ends.
     fn draw_chain(&self, pen: &mut Pen, seq: &[usize], parts: &Parts, clasp: Option<usize>) -> f64 {
+        self.draw_chain_joins(pen, seq, parts, clasp).0
+    }
+
+    /// Draws the chain from s = 0; returns where it ends, and where each pair
+    /// of links meets (in order).
+    fn draw_chain_joins(&self, pen: &mut Pen, seq: &[usize], parts: &Parts, clasp: Option<usize>) -> (f64, Vec<f64>) {
+        let mut joins = Vec::new();
         let d = self.d();
         let cd = self.conn_d();
         let conn = self.connector != Connector::Direct;
@@ -1210,7 +1914,9 @@ impl WireDesign {
         }
         for (k, &li) in seq.iter().enumerate() {
             if k > 0 {
+                let end = s;
                 s = self.join(pen, s, d, d);
+                joins.push((end + s) / 2.0);
             }
             let face = conn || k % 2 == 0;
             s = self.link(pen, li, parts.beads, s, face, false);
@@ -1224,7 +1930,7 @@ impl WireDesign {
             s = self.join(pen, s, d, p.d() * PX_PER_MM);
             s = pen.part(&p, s);
         }
-        s
+        (s, joins)
     }
 
     /// From the end of one piece (its wire `prev_d` thick) to the start of the
@@ -1263,6 +1969,13 @@ impl WireDesign {
             s = self.link(pen, li, parts.beads, s, face, self.is_headpin(k, seq.len()));
             prev_d = self.d();
         }
+        let n = self.cluster();
+        if n > 0 {
+            // From the bottom loop of the last link.
+            let (x, y, _) = pen.map.at(s - self.d(), 0.0);
+            let low = self.draw_cluster(pen.dr, parts.beads, x, y, n);
+            return s.max(s + (low - y));
+        }
         s
     }
 
@@ -1291,7 +2004,7 @@ impl WireDesign {
         self.wraps(pen, s + od, face);
         // Beads.
         let mut at = b0;
-        for &b in &self.links[li].beads {
+        for &b in self.beads_of(li).map(|v| v.as_slice()).unwrap_or(&[]) {
             let w = cat.width_of(b);
             pen.bead(b, cat, at + w / 2.0);
             at += w;
@@ -1346,6 +2059,12 @@ pub enum WireView {
     Straight,
     /// Hanging from its two ends; the ends are this fraction of the length apart.
     Hanging(f64),
+    /// Hanging from two hands, placed as on the Arc Design tab: (x, y) as
+    /// fractions of the chain's length, y down.
+    Held((f64, f64), (f64, f64)),
+    /// On part of a circle, this many degrees, open at the top (the Arc
+    /// Design tab's 2013 view); 360 is a full circle (the Circular Design tab).
+    Arc(f64),
 }
 
 /// Wire to draw: a polyline in 300-dpi pixels.
@@ -1391,6 +2110,20 @@ enum PathMap {
     /// Hanging down from (x, 0): s goes down the picture.
     Vertical(f64),
     Hanging(Catenary),
+    /// On part of a circle centred at (0, 0), open at the top: s runs from
+    /// the left end round the bottom to the right end.
+    Arc {
+        radius: f64,
+        theta: f64,
+        cx: f64,
+        cy: f64,
+    },
+    /// A straight line from (x, y) at `a` degrees (90 = straight down).
+    Ray {
+        x: f64,
+        y: f64,
+        a: f64,
+    },
 }
 
 impl PathMap {
@@ -1399,6 +2132,17 @@ impl PathMap {
         match self {
             PathMap::Straight => (s, t, 0.0),
             PathMap::Vertical(x) => (x - t, s, 90.0),
+            PathMap::Arc { radius, theta, cx, cy } => {
+                let phi = std::f64::consts::FRAC_PI_2 + theta / 2.0 - s / radius;
+                let a = phi.to_degrees() - 90.0;
+                let (sin, cos) = a.to_radians().sin_cos();
+                let (x, y) = (cx + radius * phi.cos(), cy + radius * phi.sin());
+                (x - t * sin, y + t * cos, a)
+            }
+            PathMap::Ray { x, y, a } => {
+                let (sin, cos) = a.to_radians().sin_cos();
+                (x + s * cos - t * sin, y + s * sin + t * cos, *a)
+            }
             PathMap::Hanging(c) => {
                 let (x, y, a) = c.at(s);
                 let (sin, cos) = a.to_radians().sin_cos();
@@ -1548,6 +2292,18 @@ impl WireReport {
     }
 }
 
+/// 1st, 2nd, 3rd, 4th ...
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 /// "a", "a and b", "a, b and c".
 fn join_words(w: &[String]) -> String {
     match w {
@@ -1613,6 +2369,11 @@ pub fn auto_links(chosen: &[usize], cat: &BeadCatalog, mode: WireMode, rng: &mut
             }
             _ => vec![link(&[accent, focal, accent]), link(&[middle, accent, middle])],
         },
+        WireMode::Hoops => match beads.len() {
+            1 => vec![link(&[focal])],
+            2 => vec![link(&[accent, focal, accent])],
+            _ => vec![link(&[accent, middle, focal, middle, accent])],
+        },
         WireMode::Earrings => match (beads.len(), style) {
             (1, _) => vec![link(&[focal])],
             (_, 0) => vec![link(&[accent]), link(&[accent, focal])],
@@ -1632,16 +2393,17 @@ impl WireDesign {
     pub fn to_text(&self, cat: &BeadCatalog) -> String {
         let b = |v: bool| if v { "true" } else { "false" };
         let mut t = format!(
-            "{FILE_HEADER}\n[Wire]\nversion = 1\n; chain or earrings\nmode = {}\ngauge = {}\nmetal = {}\ntemper = {}\n\
+            "{FILE_HEADER}\n[Wire]\nversion = 1\n; chain, earrings or hoops\nmode = {}\ngauge = {}\nmetal = {}\ntemper = {}\n\
              ; simple or wrapped\nloops = {}\nloop_mm = {}\nwraps = {}\ngrip_mm = {}\n; direct, jump ring or figure-8\n\
              connector = {}\nring_mm = {}\nring_gauge = {}\nlength_inches = {}\nlength_adjust = {}\nuse_clasp = {}\n\
              ; bought, s-hook, hook-eye, spiral-hook, bead-hook, double-hook or toggle\nclasp = {}\n\
-             ; the eye of a hook clasp: figure-8, ring or spiral\neye = {}\nheadpin = {}\n; bought or spiral\nheadpin_type = {}\n\
-             ; bought or handmade\near_wires = {}\n\n[Parts]\nfigure8_mm = {}\ns_hook_mm = {}\nhook_mm = {}\n\
+             ; the eye of a hook clasp: figure-8, ring or spiral\neye = {}\n; a pendant from the middle of the chain (its name; empty for none)\npendant = {}\nheadpin = {}\n; bought or spiral\nheadpin_type = {}\n\
+             ; bought or handmade\near_wires = {}\n             ; dangles: at every n-th join of a chain (0 for none); how many on each earring or hoop\n             dangle_every = {}\ndangle_count = {}\n             ; hoops: across (mm), wire gauge, beaded or wrapped, the wrapping wire's gauge and turns\n             hoop_mm = {}\nhoop_gauge = {}\nhoop_style = {}\nwrap_gauge = {}\nwrap_turns = {}\n\n[Parts]\nfigure8_mm = {}\ns_hook_mm = {}\nhook_mm = {}\n\
              spiral_mm = {}\nspiral_turns = {}\neye_mm = {}\ntoggle_mm = {}\n\n[Links]\n",
             match self.mode {
                 WireMode::Chain => "chain",
                 WireMode::Earrings => "earrings",
+                WireMode::Hoops => "hoops",
             },
             self.gauge,
             self.metal.key(),
@@ -1658,6 +2420,7 @@ impl WireDesign {
             b(self.use_clasp),
             self.clasp_kind.key(),
             self.eye_kind.key(),
+            self.pendant.as_deref().unwrap_or(""),
             b(self.headpin),
             match self.headpin_kind {
                 HeadPinKind::Bought => "bought",
@@ -1667,6 +2430,16 @@ impl WireDesign {
                 EarWireKind::Bought => "bought",
                 EarWireKind::Handmade => "handmade",
             },
+            self.dangle_every,
+            self.dangle_count,
+            fmt_num(self.hoop_mm),
+            self.hoop_gauge,
+            match self.hoop_style {
+                HoopStyle::Beaded => "beaded",
+                HoopStyle::Wrapped => "wrapped",
+            },
+            self.wrap_gauge,
+            self.wrap_turns,
             fmt_num(self.figure8_mm),
             fmt_num(self.shook_mm),
             fmt_num(self.hook_mm),
@@ -1684,6 +2457,18 @@ impl WireDesign {
                 .collect();
             t += &format!("link = {}\n", names.join(" | "));
         }
+        if !self.dangle.beads.is_empty() {
+            let names: Vec<&str> = self
+                .dangle
+                .beads
+                .iter()
+                .filter_map(|&i| cat.get(i))
+                .map(|b| b.name.as_str())
+                .collect();
+            t += &format!("dangle = {}\n", names.join(" | "));
+        }
+        t += "\n";
+        t += &self.stone.write();
         t
     }
 
@@ -1710,10 +2495,10 @@ impl WireDesign {
             let num = |d: f64| v.parse::<f64>().ok().filter(|x| x.is_finite()).unwrap_or(d);
             match (section.as_str(), k.as_str()) {
                 ("wire", "mode") => {
-                    w.mode = if norm(v) == "earrings" {
-                        WireMode::Earrings
-                    } else {
-                        WireMode::Chain
+                    w.mode = match norm(v).as_str() {
+                        "earrings" => WireMode::Earrings,
+                        "hoops" => WireMode::Hoops,
+                        _ => WireMode::Chain,
                     }
                 }
                 ("wire", "gauge") => w.gauge = v.parse().map_or(w.gauge, |g: u32| g.clamp(10, 30)),
@@ -1743,11 +2528,20 @@ impl WireDesign {
                         .unwrap_or_default()
                 }
                 ("wire", "headpin_type") => {
-                    w.headpin_kind = if norm(v) == "spiral" { HeadPinKind::Spiral } else { HeadPinKind::Bought }
+                    w.headpin_kind = if norm(v) == "spiral" {
+                        HeadPinKind::Spiral
+                    } else {
+                        HeadPinKind::Bought
+                    }
                 }
                 ("wire", "ear_wires") => {
-                    w.ear_wires = if norm(v) == "handmade" { EarWireKind::Handmade } else { EarWireKind::Bought }
+                    w.ear_wires = if norm(v) == "handmade" {
+                        EarWireKind::Handmade
+                    } else {
+                        EarWireKind::Bought
+                    }
                 }
+                ("stone", k) => w.stone.set(k, v),
                 ("parts", "figure8_mm") => w.figure8_mm = num(w.figure8_mm).clamp(1.5, 12.0),
                 ("parts", "s_hook_mm") => w.shook_mm = num(w.shook_mm).clamp(8.0, 40.0),
                 ("parts", "hook_mm") => w.hook_mm = num(w.hook_mm).clamp(10.0, 40.0),
@@ -1755,8 +2549,12 @@ impl WireDesign {
                 ("parts", "spiral_turns") => w.spiral_turns = num(w.spiral_turns).clamp(1.0, 6.0),
                 ("parts", "eye_mm") => w.eye_mm = num(w.eye_mm).clamp(3.0, 15.0),
                 ("parts", "toggle_mm") => w.toggle_mm = num(w.toggle_mm).clamp(6.0, 30.0),
+                ("wire", "pendant") => w.pendant = (!v.trim().is_empty()).then(|| v.trim().to_string()),
                 ("wire", "eye") => {
-                    w.eye_kind = EyeKind::ALL.into_iter().find(|k| norm(k.key()) == norm(v)).unwrap_or_default()
+                    w.eye_kind = EyeKind::ALL
+                        .into_iter()
+                        .find(|k| norm(k.key()) == norm(v))
+                        .unwrap_or_default()
                 }
                 ("wire", "ring_mm") => w.ring_mm = num(w.ring_mm).clamp(1.0, 20.0),
                 ("wire", "ring_gauge") => w.ring_gauge = v.parse().map_or(w.ring_gauge, |g: u32| g.clamp(10, 30)),
@@ -1764,6 +2562,30 @@ impl WireDesign {
                 ("wire", "length_adjust") => w.length_adjust = v.parse().unwrap_or(0),
                 ("wire", "use_clasp") => w.use_clasp = !matches!(norm(v).as_str(), "false" | "no" | "0"),
                 ("wire", "headpin") => w.headpin = !matches!(norm(v).as_str(), "false" | "no" | "0"),
+                ("wire", "dangle_every") => w.dangle_every = v.parse().map_or(w.dangle_every, |n: u32| n.min(8)),
+                ("wire", "dangle_count") => {
+                    w.dangle_count = v.parse().map_or(w.dangle_count, |n: u32| n.min(MAX_DANGLES))
+                }
+                ("wire", "hoop_mm") => w.hoop_mm = num(w.hoop_mm).clamp(10.0, 80.0),
+                ("wire", "hoop_gauge") => w.hoop_gauge = v.parse().map_or(w.hoop_gauge, |g: u32| g.clamp(14, 24)),
+                ("wire", "hoop_style") => {
+                    w.hoop_style = if norm(v) == "wrapped" {
+                        HoopStyle::Wrapped
+                    } else {
+                        HoopStyle::Beaded
+                    }
+                }
+                ("wire", "wrap_gauge") => w.wrap_gauge = v.parse().map_or(w.wrap_gauge, |g: u32| g.clamp(22, 32)),
+                ("wire", "wrap_turns") => w.wrap_turns = v.parse().map_or(w.wrap_turns, |n: u32| n.clamp(1, 12)),
+                ("links", "dangle") => {
+                    for name in v.split('|').map(str::trim).filter(|n| !n.is_empty()) {
+                        match cat.find_by_name(name) {
+                            Some(i) if w.dangle.beads.len() < MAX_BEADS_PER_LINK => w.dangle.beads.push(i),
+                            Some(_) => {}
+                            None => missing.push(name.to_string()),
+                        }
+                    }
+                }
                 ("links", "link") if w.links.len() < MAX_LINKS => {
                     let mut link = WireLink::default();
                     for name in v.split('|').map(str::trim).filter(|n| !n.is_empty()) {
@@ -1842,10 +2664,14 @@ pub fn draw_strokes(canvas: &mut Rgba, strokes: &[WireStroke], fit: Fit) {
                 }
                 let i = ((y * cw + x) * 4) as usize;
                 let dst = &mut canvas.pixels[i..i + 4];
+                // "Over": on a see-through picture the edges blend with
+                // nothing, not with black.
+                let da = dst[3] as f64 / 255.0;
+                let out_a = a + da * (1.0 - a);
                 for (d, &c) in dst.iter_mut().zip(&st.rgb) {
-                    *d = (c as f64 * a + *d as f64 * (1.0 - a)).round() as u8;
+                    *d = ((c as f64 * a + *d as f64 * da * (1.0 - a)) / out_a.max(1e-9)).round() as u8;
                 }
-                dst[3] = ((a + dst[3] as f64 / 255.0 * (1.0 - a)) * 255.0).round() as u8;
+                dst[3] = (out_a * 255.0).round() as u8;
             }
         }
     }
@@ -1896,6 +2722,114 @@ mod tests {
             links: vec![WireLink { beads: vec![1, 0, 1] }, WireLink { beads: vec![2] }],
             ..WireDesign::default()
         }
+    }
+
+    #[test]
+    fn chain_follows_the_arc_and_circle_views() {
+        let cat = catalog();
+        let cl = clasps();
+        let none = BeadCatalog::new();
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &none,
+        };
+        let w = design();
+        let seq = w.build(&parts, Some(0));
+        let total = w.length_px(&seq, &parts, Some(0));
+        // A full circle: the chain goes all the way round, so the drawing is
+        // about as wide as it is tall, and the circle's size matches the length.
+        let dr = w.layout(&parts, Some(0), WireView::Arc(360.0));
+        let (x0, y0, x1, y1) = dr.bounds().unwrap();
+        let (wd, ht) = (x1 - x0, y1 - y0);
+        assert!((wd / ht - 1.0).abs() < 0.15, "{wd} x {ht}");
+        let across = total / PI;
+        assert!(wd > across * 0.9 && wd < across * 1.4, "{wd} vs {across}");
+        // Part of a circle, open at the top: centred, lowest in the middle.
+        let dr = w.layout(&parts, Some(0), WireView::Arc(180.0));
+        let (x0, _, x1, y1) = dr.bounds().unwrap();
+        assert!((x0 + x1).abs() < total * 0.05, "{x0} {x1}");
+        assert!(y1 > 0.0);
+        // Held by two hands: it hangs below them, between them.
+        let dr = w.layout(&parts, Some(0), WireView::Held((-0.3, 0.0), (0.3, 0.1)));
+        let (x0, y0, x1, y1) = dr.bounds().unwrap();
+        assert!(x0 < -0.25 * total && x1 > 0.25 * total, "{x0} {x1}");
+        assert!(y0 < 0.05 * total && y1 > 0.3 * total, "{y0} {y1}");
+    }
+
+    #[test]
+    fn pendant_hangs_from_the_middle_of_the_chain() {
+        let cat = catalog();
+        let cl = clasps();
+        let none = BeadCatalog::new();
+        let mut pendants = BeadCatalog::new();
+        let mut p = bead("StoneWrapsTabPendant", 30.0);
+        p.height_px = (45.0 * PX_PER_MM) as u32;
+        p.adjust.y_offset_px = 200; // hang point 200 px above the middle of the picture
+        pendants.push(p);
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &pendants,
+        };
+        let mut w = design();
+        w.pendant = Some("StoneWrapsTabPendant".into());
+        let seq = w.build(&parts, Some(0));
+        assert!(seq.len() >= 2);
+        // Drawn once, hanging upright below the chain, about half way along it.
+        for view in [WireView::Straight, WireView::Hanging(0.6)] {
+            let dr = w.layout(&parts, Some(0), view);
+            let ps: Vec<&Placed> = dr
+                .pieces
+                .iter()
+                .filter(|p| matches!(p.piece, Piece::Pendant(0)))
+                .collect();
+            assert_eq!(ps.len(), 1, "{view:?}");
+            assert_eq!(ps[0].angle_deg, 0.0);
+            let (x0, _, x1, _) = dr.bounds().unwrap();
+            let chain_mid = match view {
+                WireView::Straight => (x0 + x1) / 2.0,
+                _ => 0.0,
+            };
+            assert!(
+                (ps[0].cx - chain_mid).abs() < 0.12 * (x1 - x0),
+                "{view:?} {} vs {chain_mid}",
+                ps[0].cx
+            );
+        }
+        // In the material list and the steps.
+        let r = w.report(&parts, Some(0));
+        assert!(r.items.iter().any(|i| i.1 == "StoneWrapsTabPendant (pendant)"));
+        assert!(r.steps.iter().any(|t| t.contains("pendant's bail")), "{:?}", r.steps);
+        // Saved with the design, and named in the undo History.
+        let (back, _) = WireDesign::from_text(&w.to_text(&cat), &cat);
+        assert_eq!(back.pendant, w.pendant);
+        assert_eq!(w.describe_change(&design()), "Wire: pendant");
+        // Not for earrings, and not if it isn't in the pendant list.
+        let ear = WireDesign {
+            mode: WireMode::Earrings,
+            ..w.clone()
+        };
+        assert!(!ear
+            .layout(&parts, None, WireView::Straight)
+            .pieces
+            .iter()
+            .any(|p| matches!(p.piece, Piece::Pendant(_))));
+        let gone = WireDesign {
+            pendant: Some("Nope".into()),
+            ..w.clone()
+        };
+        assert!(gone.pendant_index(&parts).is_none());
+        assert!(!gone
+            .report(&parts, Some(0))
+            .items
+            .iter()
+            .any(|i| i.1.ends_with("(pendant)")));
+        assert_eq!(ordinal(1), "1st");
+        assert_eq!(ordinal(12), "12th");
+        assert_eq!(ordinal(23), "23rd");
     }
 
     #[test]
@@ -2081,6 +3015,14 @@ mod tests {
         w.hook_mm = 22.0;
         w.spiral_mm = 7.0;
         w.spiral_turns = 3.0;
+        w.dangle = WireLink { beads: vec![1, 2] };
+        w.dangle_every = 2;
+        w.dangle_count = 4;
+        w.hoop_mm = 25.0;
+        w.hoop_gauge = 18;
+        w.hoop_style = HoopStyle::Wrapped;
+        w.wrap_gauge = 28;
+        w.wrap_turns = 6;
         let text = w.to_text(&cat);
         assert!(WireDesign::is_wire_file(&text));
         let (back, missing) = WireDesign::from_text(&text, &cat);
@@ -2092,6 +3034,122 @@ mod tests {
         assert_eq!(Metal::parse(Metal::Argentium.key()), Some(Metal::Argentium));
         let (_, missing) = WireDesign::from_text("[Links]\nlink = Gold4mmRD | Nope\n", &cat);
         assert_eq!(missing, vec!["Nope".to_string()]);
+    }
+
+    #[test]
+    fn dangles_hang_from_chains_and_earrings() {
+        let cat = catalog();
+        let cl = clasps();
+        let none = BeadCatalog::new();
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &none,
+        };
+        let mut w = design();
+        w.dangle = WireLink { beads: vec![2, 1] };
+        // Chain: none until a spacing is set; then at every other join, from the middle.
+        assert!(w.dangle_joins(9, false).is_empty());
+        w.dangle_every = 2;
+        assert_eq!(w.dangle_joins(9, false), vec![1, 3, 5, 7]);
+        assert_eq!(w.dangle_joins(9, true), vec![1, 5, 7]);
+        w.dangle_every = 1;
+        let seq = w.build(&parts, Some(0));
+        let before = design().layout(&parts, Some(0), WireView::Straight);
+        let dr = w.layout(&parts, Some(0), WireView::Straight);
+        let pearls = |d: &WireDrawing| d.pieces.iter().filter(|p| matches!(p.piece, Piece::Bead(2))).count();
+        assert_eq!(pearls(&dr) - pearls(&before), seq.len() - 1);
+        // They hang below the chain, upright.
+        let (_, _, _, y1) = dr.bounds().unwrap();
+        assert!(y1 > before.bounds().unwrap().3 + 5.0 * PX_PER_MM);
+        let r = w.report(&parts, Some(0));
+        let n = seq.len() - 1;
+        assert!(
+            r.items.iter().any(|i| i.0 == n && i.1.starts_with("HeadPin")),
+            "{:?}",
+            r.items
+        );
+        assert!(r.steps.iter().any(|t| t.contains("Dangles: make")), "{:?}", r.steps);
+        assert!(r.cut_list.iter().any(|t| t.starts_with("Dangles")));
+        // Earrings: a cluster at the bottom instead of the head-pin link, fanned out.
+        w.mode = WireMode::Earrings;
+        w.dangle_count = 3;
+        let seq = w.build(&parts, None);
+        assert!(!w.is_headpin(seq.len() - 1, seq.len()));
+        let plain = WireDesign {
+            dangle_count: 0,
+            ..w.clone()
+        };
+        assert!(w.length_px(&seq, &parts, None) > plain.length_px(&seq, &parts, None) + 5.0 * PX_PER_MM);
+        let dr = w.layout(&parts, None, WireView::Straight);
+        let angles: Vec<f64> = dr
+            .pieces
+            .iter()
+            .filter(|p| matches!(p.piece, Piece::Bead(2)))
+            .map(|p| p.angle_deg)
+            .collect();
+        assert!(
+            angles.iter().any(|&a| a < 85.0) && angles.iter().any(|&a| a > 95.0),
+            "{angles:?}"
+        );
+        let r = w.report(&parts, None);
+        assert!(
+            r.items.iter().any(|i| i.0 == 6 && i.1.starts_with("HeadPin")),
+            "{:?}",
+            r.items
+        );
+        assert_eq!(w.describe_change(&plain), "Wire: dangles");
+    }
+
+    #[test]
+    fn hoop_earrings_beaded_and_wrapped() {
+        let cat = catalog();
+        let none = BeadCatalog::new();
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &[],
+            pendants: &none,
+        };
+        let mut w = design();
+        w.mode = WireMode::Hoops;
+        w.dangle = WireLink { beads: vec![1] };
+        for style in [HoopStyle::Beaded, HoopStyle::Wrapped] {
+            for n in [0, 3] {
+                w.hoop_style = style;
+                w.dangle_count = n;
+                let seq = w.build(&parts, None);
+                let dr = w.layout(&parts, None, WireView::Straight);
+                let (x0, y0, x1, y1) = dr.bounds().unwrap();
+                // A pair, side by side, each about as tall as it is across (plus dangles).
+                let across = w.hoop_mm * PX_PER_MM;
+                assert!(x1 - x0 > 2.0 * across, "{style:?}");
+                let most = across * 1.5 + if n > 0 { 25.0 * PX_PER_MM } else { 0.0 };
+                assert!(
+                    y1 - y0 > across && y1 - y0 < most,
+                    "{style:?} {n}: {} of {across}",
+                    y1 - y0
+                );
+                // The beads sit at the bottom.
+                let ys: Vec<f64> = dr
+                    .pieces
+                    .iter()
+                    .filter(|p| matches!(p.piece, Piece::Bead(0)))
+                    .map(|p| p.cy)
+                    .collect();
+                assert_eq!(ys.len(), 2);
+                assert!(ys.iter().all(|&y| y > across * 0.8), "{ys:?}");
+                let r = w.report(&parts, None);
+                assert!(r.cut_list[0].starts_with("Hoops: cut 2 x"));
+                assert_eq!(r.items.iter().any(|i| i.1.starts_with("HeadPin")), n > 0);
+                assert_eq!(
+                    r.cut_list.iter().any(|t| t.starts_with("Wrapping wire")),
+                    style == HoopStyle::Wrapped
+                );
+                assert!((r.length_inches - px_to_inches(w.length_px(&seq, &parts, None))).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]
@@ -2184,14 +3242,22 @@ mod tests {
 
     fn walk(w: &WireDesign, parts: &Parts) -> (f64, WireDrawing) {
         let seq = w.build(parts, Some(0));
-        (w.length_px(&seq, parts, Some(0)), w.layout(parts, Some(0), WireView::Straight))
+        (
+            w.length_px(&seq, parts, Some(0)),
+            w.layout(parts, Some(0), WireView::Straight),
+        )
     }
 
     #[test]
     fn figure8_links_join_the_chain() {
         let (cat, cl) = (catalog(), clasps());
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &none,
+        };
         let mut w = design();
         w.connector = Connector::Figure8;
         let seq = w.build(&parts, Some(0));
@@ -2208,14 +3274,22 @@ mod tests {
         let first = dr.pieces.first().unwrap();
         let last = dr.pieces.last().unwrap();
         let drawn = (last.cx + last.width / 2.0) - (first.cx - first.width / 2.0);
-        assert!((drawn - 8.0 - w.length_px(&seq, &parts, Some(0))).abs() < 3.0 * w.d(), "{drawn}");
+        assert!(
+            (drawn - 8.0 - w.length_px(&seq, &parts, Some(0))).abs() < 3.0 * w.d(),
+            "{drawn}"
+        );
     }
 
     #[test]
     fn handmade_clasps() {
         let (cat, cl) = (catalog(), clasps());
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &none,
+        };
         for kind in [ClaspKind::SHook, ClaspKind::HookEye, ClaspKind::Toggle] {
             let mut w = design();
             w.clasp_kind = kind;
@@ -2226,7 +3300,11 @@ mod tests {
             let r = w.report(&parts, Some(0));
             assert!(!r.items.iter().any(|i| i.1.ends_with("(clasp)")), "{kind:?}");
             // Wire for the links (20 ga) and for the clasp (18 ga).
-            assert!(r.items.iter().any(|i| i.1 == "Wire 18ga Copper half-hard (inches)"), "{:?}", r.items);
+            assert!(
+                r.items.iter().any(|i| i.1 == "Wire 18ga Copper half-hard (inches)"),
+                "{:?}",
+                r.items
+            );
             assert!(r.items.iter().any(|i| i.1 == "Wire 20ga Copper half-hard (inches)"));
             assert!(r.summary.iter().any(|l| l.contains("of 18 ga")));
             let want = match kind {
@@ -2235,7 +3313,11 @@ mod tests {
                 _ => vec!["Hook clasp: cut 1 x", "Figure-8 eye: cut 1 x"],
             };
             for wnt in want {
-                assert!(r.cut_list.iter().any(|l| l.starts_with(wnt) && l.ends_with("of 18 ga")), "{:?}", r.cut_list);
+                assert!(
+                    r.cut_list.iter().any(|l| l.starts_with(wnt) && l.ends_with("of 18 ga")),
+                    "{:?}",
+                    r.cut_list
+                );
             }
             assert!(r.steps.iter().any(|s| s.contains("Wire Parts tab")));
             // Worn length is a little shorter than laid out.
@@ -2248,20 +3330,48 @@ mod tests {
     fn every_hook_with_every_eye() {
         let (cat, cl) = (catalog(), clasps());
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &none, clasps: &cl, pendants: &none };
-        for kind in [ClaspKind::HookEye, ClaspKind::SpiralHook, ClaspKind::BeadHook, ClaspKind::DoubleHook] {
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &cl,
+            pendants: &none,
+        };
+        for kind in [
+            ClaspKind::HookEye,
+            ClaspKind::SpiralHook,
+            ClaspKind::BeadHook,
+            ClaspKind::DoubleHook,
+        ] {
             for eye in EyeKind::ALL {
                 let mut w = design();
                 w.clasp_kind = kind;
                 w.eye_kind = eye;
                 let (len, dr) = walk(&w, &parts);
-                assert!((px_to_inches(len) - 7.5).abs() < 0.6, "{kind:?} {eye:?} {}", px_to_inches(len));
+                assert!(
+                    (px_to_inches(len) - 7.5).abs() < 0.6,
+                    "{kind:?} {eye:?} {}",
+                    px_to_inches(len)
+                );
                 assert!(dr.bounds().is_some());
                 let r = w.report(&parts, Some(0));
                 let hook = kind.hook().unwrap().label();
-                assert!(r.cut_list.iter().any(|l| l.starts_with(&format!("{hook}: cut 1 x"))), "{:?}", r.cut_list);
-                let eye_name = if eye == EyeKind::Figure8 { "Figure-8 eye" } else { eye.label() };
-                assert!(r.cut_list.iter().any(|l| l.starts_with(&format!("{eye_name}: cut 1 x"))), "{:?}", r.cut_list);
+                assert!(
+                    r.cut_list.iter().any(|l| l.starts_with(&format!("{hook}: cut 1 x"))),
+                    "{:?}",
+                    r.cut_list
+                );
+                let eye_name = if eye == EyeKind::Figure8 {
+                    "Figure-8 eye"
+                } else {
+                    eye.label()
+                };
+                assert!(
+                    r.cut_list
+                        .iter()
+                        .any(|l| l.starts_with(&format!("{eye_name}: cut 1 x"))),
+                    "{:?}",
+                    r.cut_list
+                );
                 assert!(r.steps.iter().any(|s| s.contains(&eye.label().to_lowercase())));
                 if kind == ClaspKind::BeadHook {
                     // The bead on the hook is Link A's first bead (Gold4mmRD), drawn and counted.
@@ -2281,14 +3391,25 @@ mod tests {
     fn handmade_earring_parts() {
         let cat = catalog();
         let none = BeadCatalog::new();
-        let parts = Parts { beads: &cat, crimps: &none, clasps: &[], pendants: &none };
+        let parts = Parts {
+            beads: &cat,
+            crimps: &none,
+            clasps: &[],
+            pendants: &none,
+        };
         let mut w = design();
         w.mode = WireMode::Earrings;
         let bought = w.length_px(&w.build(&parts, None), &parts, None);
         w.ear_wires = EarWireKind::Handmade;
         w.headpin_kind = HeadPinKind::Spiral;
         let r = w.report(&parts, None);
-        assert!(!r.items.iter().any(|i| i.1.starts_with("EarWire") || i.1.starts_with("HeadPin")), "{:?}", r.items);
+        assert!(
+            !r.items
+                .iter()
+                .any(|i| i.1.starts_with("EarWire") || i.1.starts_with("HeadPin")),
+            "{:?}",
+            r.items
+        );
         assert!(r.cut_list.iter().any(|l| l.starts_with("Ear wires: cut 2 x")));
         assert!(r.cut_list.iter().any(|l| l.contains("spiral head pin): cut 2 x")));
         assert!(r.steps.iter().any(|s| s.contains("ear wires and spiral head pins")));
@@ -2303,7 +3424,11 @@ mod tests {
         // Figure-8s above each link.
         w.connector = Connector::Figure8;
         let r = w.report(&parts, None);
-        assert!(r.cut_list.iter().any(|l| l.starts_with("Figure-8 links: cut 4 x")), "{:?}", r.cut_list);
+        assert!(
+            r.cut_list.iter().any(|l| l.starts_with("Figure-8 links: cut 4 x")),
+            "{:?}",
+            r.cut_list
+        );
     }
 
     #[test]

@@ -70,6 +70,8 @@ pub struct AnimBead {
 #[derive(Clone, Debug, Default)]
 pub struct AnimFrame {
     pub back: Vec<WireStroke>,
+    /// A cabochon picture (Stone Wraps) in this rectangle, px, drawn after `back`.
+    pub stone: Option<(f64, f64, f64, f64)>,
     pub bead: Option<AnimBead>,
     pub front: Vec<WireStroke>,
     pub tools: Vec<ToolShape>,
@@ -657,7 +659,7 @@ fn circle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Option<(f64, f64, f64)
 }
 
 /// Bounds of a run of frames, px.
-fn frames_bounds(frames: impl Iterator<Item = AnimFrame>) -> (f64, f64, f64, f64) {
+pub(crate) fn frames_bounds(frames: impl Iterator<Item = AnimFrame>) -> (f64, f64, f64, f64) {
     let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     let mut add = |x: f64, y: f64, pad: f64| {
         b = (b.0.min(x - pad), b.1.min(y - pad), b.2.max(x + pad), b.3.max(y + pad));
@@ -676,6 +678,10 @@ fn frames_bounds(frames: impl Iterator<Item = AnimFrame>) -> (f64, f64, f64, f64
         if let Some(bd) = f.bead {
             add(bd.x, bd.y, bd.r);
         }
+        if let Some(r) = f.stone {
+            add(r.0, r.1, 0.0);
+            add(r.2, r.3, 0.0);
+        }
     }
     b
 }
@@ -685,6 +691,7 @@ fn frames_bounds(frames: impl Iterator<Item = AnimFrame>) -> (f64, f64, f64, f64
 pub enum Anim {
     Loop(LoopAnimation),
     Part(PathAnimation),
+    Stone(crate::stone::StoneAnimation),
 }
 
 impl Anim {
@@ -692,6 +699,7 @@ impl Anim {
         match self {
             Anim::Loop(a) => a.secs(),
             Anim::Part(a) => a.secs(),
+            Anim::Stone(a) => a.secs.clone(),
         }
     }
     /// The step captions, in order.
@@ -699,6 +707,7 @@ impl Anim {
         match self {
             Anim::Loop(a) => a.steps.iter().map(|s| s.caption.clone()).collect(),
             Anim::Part(a) => a.steps.iter().map(|s| s.caption.clone()).collect(),
+            Anim::Stone(a) => a.captions.clone(),
         }
     }
     pub fn duration(&self) -> f64 {
@@ -720,12 +729,14 @@ impl Anim {
         match self {
             Anim::Loop(a) => a.frame(t),
             Anim::Part(a) => a.frame(t),
+            Anim::Stone(a) => a.frame(t),
         }
     }
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         match self {
             Anim::Loop(a) => a.bounds(),
             Anim::Part(a) => a.bounds(),
+            Anim::Stone(a) => a.bounds(),
         }
     }
 }
@@ -750,7 +761,7 @@ fn cutters(out: &mut Vec<ToolShape>, x: f64, y: f64, d: f64, slide: f64) {
 
 /// A shaded wire along mm points: dark edge, body, highlight (as in the
 /// Wire Links drawing). `k` darkens it (wire behind the stem).
-fn wire(out: &mut Vec<WireStroke>, pts_mm: &[(f64, f64)], closed: bool, d_mm: f64, rgb: [u8; 3], k: f64) {
+pub(crate) fn wire(out: &mut Vec<WireStroke>, pts_mm: &[(f64, f64)], closed: bool, d_mm: f64, rgb: [u8; 3], k: f64) {
     let px = |dy: f64| -> Vec<(f64, f64)> { pts_mm.iter().map(|&(x, y)| (x * PX_PER_MM, (y + dy) * PX_PER_MM)).collect() };
     let shade = |f: f64| rgb.map(|c| (c as f64 * f * k).min(255.0) as u8);
     let light = rgb.map(|c| ((c as f64 + (255.0 - c as f64) * 0.65) * k).min(255.0) as u8);

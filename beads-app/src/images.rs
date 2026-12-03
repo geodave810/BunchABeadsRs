@@ -30,6 +30,11 @@ impl Images {
         self.cache.get(path).and_then(|o| o.as_ref())
     }
 
+    /// Drops one picture, so it is read again (after the file was rewritten).
+    pub fn forget(&mut self, path: &Path) {
+        self.cache.remove(path);
+    }
+
     /// Already-loaded pixels only (call `get` first).
     pub fn pixels(&self, path: &Path) -> Option<&Rgba> {
         self.cache.get(path).and_then(|o| o.as_ref()).map(|l| &l.rgba)

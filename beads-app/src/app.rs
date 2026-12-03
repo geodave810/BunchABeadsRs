@@ -1,6 +1,7 @@
 //! The desktop window: tabs, the Main tab (laid out like the 2013 program),
 //! the Options and Folders tabs, and drawing.
 
+use std::f64::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 
 use crate::platform::{self, AppFiles, Filter, Jobs, Pick};
@@ -17,11 +18,14 @@ use beads_core::inventory::{self, CostLine, Inventory, Stock};
 use beads_core::manual::{ManualDesign, ManualItem};
 use beads_core::pattern::{arrange_random, arrange_symmetric, auto_random, auto_symmetric, move_item};
 use beads_core::render::{self, Fit, Rgba};
+use beads_core::stone::{
+    render3d, seg_edge, Item3d, Scene3d, StoneAnimation, StoneShape, StoneWrap, View3d, WrapStyle,
+};
 use beads_core::wire::{
     self, gauge_mm, link_letter, Connector, LoopStyle, Metal, Temper, WireDesign, WireDrawing, WireLink, WireMode,
     WireStroke, WireView, GAUGE_CHOICES, MAX_BEADS_PER_LINK, MAX_LINKS,
 };
-use beads_core::wire::{ClaspKind, EarWireKind, EyeKind, HeadPinKind};
+use beads_core::wire::{ClaspKind, EarWireKind, EyeKind, HeadPinKind, HoopStyle, DANGLE, MAX_DANGLES};
 use beads_core::wire_anim::{Anim, AnimFrame, LoopAnimation, PathAnimation};
 use beads_core::wire_parts::PartKind;
 use beads_core::{
@@ -36,6 +40,8 @@ use crate::text::TextPainter;
 
 // Button colours from the 2013 program, grouped by what they do.
 const PATTERN_BLUE: Color32 = Color32::from_rgb(173, 216, 230);
+/// The pendant picture that follows the Stone Wraps tab ("Hang on my necklace").
+const STONE_PENDANT: &str = "StoneWrapsTabPendant";
 const DISPLAY_GREEN: Color32 = Color32::from_rgb(170, 230, 170);
 const AUTO_GOLD: Color32 = Color32::from_rgb(240, 210, 90);
 const FILE_TAN: Color32 = Color32::from_rgb(222, 196, 160);
@@ -84,9 +90,10 @@ enum Tab {
     BeadMaker,
     Wire,
     WireParts,
+    Stone,
 }
 
-const TABS: [(Tab, &str); 14] = [
+const TABS: [(Tab, &str); 15] = [
     (Tab::Main, "Main"),
     (Tab::EditPatterns, "Edit Patterns"),
     (Tab::Circular, "Circular Design"),
@@ -101,6 +108,7 @@ const TABS: [(Tab, &str); 14] = [
     (Tab::BeadMaker, "Bead Maker"),
     (Tab::Wire, "Wire Links"),
     (Tab::WireParts, "Wire Parts"),
+    (Tab::Stone, "Stone Wraps"),
 ];
 
 /// What the Show Me How window shows: making a loop, or a Wire Parts component.
@@ -108,6 +116,8 @@ const TABS: [(Tab, &str); 14] = [
 enum AnimSource {
     Loop(LoopStyle),
     Part(PartKind),
+    /// The Stone Wraps tab's frame wrap.
+    Stone,
 }
 
 /// The Wire Parts tab's list: every component (in its groups), then the two loops.
@@ -123,6 +133,7 @@ fn source_group(src: AnimSource) -> &'static str {
     match src {
         AnimSource::Part(k) => k.group(),
         AnimSource::Loop(_) => "Loops (every link)",
+        AnimSource::Stone => "Stone Wraps",
     }
 }
 
@@ -427,6 +438,15 @@ pub struct BeadApp {
     anim_playing: bool,
     anim_speed: f64,
     anim_cache: Option<(String, Anim, (f64, f64, f64, f64))>,
+    /// Stone Wraps: the stone picture, and the stone settings it was drawn for.
+    stone_tex: Option<(StoneWrap, egui::TextureHandle)>,
+    /// The Stone Wraps piece (and metal) last drawn as the necklace's pendant.
+    stone_pendant_drawn: Option<(StoneWrap, Metal)>,
+    /// "Turn it in 3D": open, how it's turned, spinning, and the model (for these settings).
+    turn_open: bool,
+    turn_view: View3d,
+    turn_spin: bool,
+    turn_cache: Option<(String, Scene3d)>,
     /// Wire Parts tab: the entry chosen in its list (index into `parts_list()`).
     parts_selected: usize,
 }
@@ -553,6 +573,12 @@ impl BeadApp {
             anim_playing: false,
             anim_speed: 1.0,
             anim_cache: None,
+            stone_tex: None,
+            stone_pendant_drawn: None,
+            turn_open: false,
+            turn_view: View3d { yaw: 0.5, pitch: 0.2 },
+            turn_spin: false,
+            turn_cache: None,
             parts_selected: 0,
         };
         app.guess_missing_folders();
@@ -1919,6 +1945,14 @@ impl BeadApp {
     }
 
     fn save_image(&mut self, ctx: &egui::Context) {
+        if let Some(dr) = self.wire_on_tab() {
+            if dr.is_empty() {
+                self.status = "Add links on the Wire Links tab first.".into();
+            } else {
+                self.wire_save_image(ctx, &dr);
+            }
+            return;
+        }
         let placed = self.placed_for_tab();
         if placed.is_empty() {
             self.status = "Draw a design first.".into();
@@ -1940,6 +1974,15 @@ impl BeadApp {
     /// File > Print: a one-page PDF design sheet (picture + material list), opened
     /// in the computer's PDF viewer to print.
     fn print_pdf(&mut self, ctx: &egui::Context) {
+        if let Some(dr) = self.wire_on_tab() {
+            if dr.is_empty() {
+                self.status = "Add links on the Wire Links tab first.".into();
+            } else {
+                let (_, lines) = self.wire_text_and_pdf_lines();
+                self.wire_print(ctx, &dr, lines);
+            }
+            return;
+        }
         let placed = if matches!(self.tab, Tab::Linear | Tab::Arc) {
             self.placed_for_tab()
         } else {
@@ -3545,6 +3588,8 @@ impl BeadApp {
         let ctx = ui.ctx().clone();
         let mut fit_now = false;
         ui.horizontal_wrapped(|ui| {
+            self.show_choice(ui);
+            ui.separator();
             let mut changed = ui
                 .radio_value(&mut self.settings.arc_hanging, true, "Hanging (drag the hands)")
                 .on_hover_text("The necklace drapes between two hands like a real chain")
@@ -3634,19 +3679,67 @@ impl BeadApp {
         });
         ui.separator();
 
-        let strand = build_strand(&self.design, &self.catalog);
         let parts = parts!(self);
-        let total = open_length_px(&strand, &self.design, &parts);
-        let placed = self.arc_layout();
+        // What's shown: the strung necklace, or the Wire Links chain (as wire
+        // strokes and pieces). `total` is its length; `base` is how it hangs
+        // from the hands in their starting places.
+        let show_wire = self.settings.show_wire;
+        if show_wire && self.wire.mode != WireMode::Chain {
+            ui.label(
+                "The Wire Links tab is set to earrings or hoops: pick Bracelet / Necklace there to see a chain here.",
+            );
+            return;
+        }
+        let (total, drawing, base) = if show_wire {
+            let clasp = self.design.clasp;
+            let seq = self.wire.build(&parts, clasp);
+            let total = if seq.is_empty() {
+                0.0
+            } else {
+                self.wire.length_px(&seq, &parts, clasp)
+            };
+            let drawing = self.wire_on_tab().unwrap_or_default();
+            let base = self
+                .wire
+                .layout(
+                    &parts,
+                    clasp,
+                    WireView::Held(
+                        beads_core::settings::DEFAULT_HAND_LEFT,
+                        beads_core::settings::DEFAULT_HAND_RIGHT,
+                    ),
+                )
+                .bounds();
+            (total, drawing, base)
+        } else {
+            let strand = build_strand(&self.design, &self.catalog);
+            let total = open_length_px(&strand, &self.design, &parts);
+            let drawing = WireDrawing {
+                pieces: self.arc_layout(),
+                ..WireDrawing::default()
+            };
+            let base = render::bounds(&layout_hanging(
+                &strand,
+                &self.design,
+                &parts,
+                beads_core::settings::DEFAULT_HAND_LEFT,
+                beads_core::settings::DEFAULT_HAND_RIGHT,
+            ));
+            (total, drawing, base)
+        };
 
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let area = resp.rect;
         paint_background(&painter, area, self.settings.show_grid, self.settings.background);
-        if placed.is_empty() || total <= 0.0 {
+        if drawing.is_empty() || total <= 0.0 {
             painter.text(
                 area.left_top() + Vec2::splat(10.0),
                 egui::Align2::LEFT_TOP,
-                "Add beads to a pattern on the Main tab first.",
+                if show_wire {
+                    "Add links on the Wire Links tab first."
+                } else {
+                    "Add beads to a pattern on the Main tab first."
+                },
                 egui::FontId::proportional(14.0),
                 Color32::GRAY,
             );
@@ -3654,8 +3747,11 @@ impl BeadApp {
         }
 
         if !self.settings.arc_hanging {
-            if let Some(fit) = Fit::compute(&placed, area.width() as f64, area.height() as f64, 10.0) {
-                paint_pieces(&painter, area, &mut self.images, &parts, &placed, fit, &ctx);
+            let fit = drawing
+                .bounds()
+                .and_then(|b| Fit::for_box(b, area.width() as f64, area.height() as f64, 10.0));
+            if let Some(fit) = fit {
+                paint_drawing(&painter, area, &mut self.images, &parts, &drawing, fit, &ctx);
             }
             // Drag sideways to open or close the arc.
             if resp.dragged() {
@@ -3674,17 +3770,10 @@ impl BeadApp {
         // Hanging: a steady view (it doesn't jump while a hand is dragged). At 100 %
         // it's sized to the necklace held by the hands in their starting places,
         // which matches the size of the 2013 arc view.
-        let base = render::bounds(&layout_hanging(
-            &strand,
-            &self.design,
-            &parts,
-            beads_core::settings::DEFAULT_HAND_LEFT,
-            beads_core::settings::DEFAULT_HAND_RIGHT,
-        ));
         let Some((bx0, by0, bx1, by1)) = base else { return };
         let (base_w, base_h) = ((bx1 - bx0) * 1.06, (by1 - by0) * 1.06);
         if fit_now {
-            if let Some((x0, y0, x1, y1)) = render::bounds(&placed) {
+            if let Some((x0, y0, x1, y1)) = drawing.bounds() {
                 self.hang_center = Some(((x0 + x1) / 2.0 / total, (y0 + y1) / 2.0 / total));
                 self.hang_zoom = (base_w / ((x1 - x0) * 1.06))
                     .min(base_h / ((y1 - y0) * 1.06))
@@ -3707,7 +3796,7 @@ impl BeadApp {
         let Some(fit) = Fit::for_box(view, area.width() as f64, area.height() as f64, 10.0) else {
             return;
         };
-        paint_pieces(&painter, area, &mut self.images, &parts, &placed, fit, &ctx);
+        paint_drawing(&painter, area, &mut self.images, &parts, &drawing, fit, &ctx);
 
         let to_screen = |frac: (f64, f64)| {
             let (x, y) = fit.apply(frac.0 * total, frac.1 * total);
@@ -4691,31 +4780,33 @@ impl BeadApp {
                     }
                 }
             }
-            WireOp::AddBead(i) => match (self.list_selection, links.get_mut(i)) {
-                (Some(b), Some(l)) if l.beads.len() < MAX_BEADS_PER_LINK => {
-                    l.beads.push(b);
-                    self.wire_selected = i;
+            WireOp::AddBead(i) => match (self.list_selection, self.wire.beads_mut(i)) {
+                (Some(b), Some(v)) if v.len() < MAX_BEADS_PER_LINK => {
+                    v.push(b);
+                    if i != DANGLE {
+                        self.wire_selected = i;
+                    }
                 }
                 (None, _) => self.status = "Pick a bead in the list on the left first.".into(),
-                _ => self.status = format!("A link holds at most {MAX_BEADS_PER_LINK} beads."),
+                _ => self.status = format!("A link or dangle holds at most {MAX_BEADS_PER_LINK} beads."),
             },
             WireOp::MoveBead(fi, fk, ti, tk) => {
                 if self.wire.move_bead(fi, fk, ti, tk) {
-                    self.wire_selected = ti;
-                } else if ti != fi
-                    && self
-                        .wire
-                        .links
-                        .get(ti)
-                        .is_some_and(|l| l.beads.len() >= MAX_BEADS_PER_LINK)
-                {
-                    self.status = format!("Link {} is full ({MAX_BEADS_PER_LINK} beads).", link_letter(ti));
+                    if ti != DANGLE {
+                        self.wire_selected = ti;
+                    }
+                } else if ti != fi && self.wire.beads_of(ti).is_some_and(|v| v.len() >= MAX_BEADS_PER_LINK) {
+                    self.status = if ti == DANGLE {
+                        format!("The dangle is full ({MAX_BEADS_PER_LINK} beads).")
+                    } else {
+                        format!("Link {} is full ({MAX_BEADS_PER_LINK} beads).", link_letter(ti))
+                    };
                 }
             }
             WireOp::RemoveBead(i, k) => {
-                if let Some(l) = links.get_mut(i) {
-                    if k < l.beads.len() {
-                        l.beads.remove(k);
+                if let Some(v) = self.wire.beads_mut(i) {
+                    if k < v.len() {
+                        v.remove(k);
                     }
                 }
             }
@@ -4827,6 +4918,7 @@ impl BeadApp {
         let name = match self.wire.mode {
             WireMode::Chain => "WireChain.txt",
             WireMode::Earrings => "WireEarrings.txt",
+            WireMode::Hoops => "WireHoops.txt",
         };
         let Some(path) = platform::save_file(name, Filter("Wire design", &["txt"]), dir.as_deref()) else {
             return;
@@ -4835,6 +4927,64 @@ impl BeadApp {
             Ok(()) => format!("Saved {}", path.display()),
             Err(e) => format!("Could not save {}: {e}", path.display()),
         };
+    }
+
+    /// The Wire Links list as text, and the lines for its PDF sheet.
+    fn wire_text_and_pdf_lines(&self) -> (String, Vec<String>) {
+        let report = self.wire.report(&parts!(self), self.design.clasp);
+        let mut text = report.text();
+        let mut pdf_lines = report.summary.clone();
+        if !report.items.is_empty() {
+            pdf_lines.push(String::new());
+            pdf_lines.extend(report.items.iter().map(|(c, n)| format!("{c:>3}  {n}")));
+            pdf_lines.push(String::new());
+            pdf_lines.extend(report.cut_list.iter().cloned());
+        }
+        if !report.items.is_empty() && !self.inventory.is_empty() {
+            let costs = self.inventory.cost(&report.items);
+            let cur = &self.settings.currency;
+            let total: f64 = costs.iter().map(|l| l.cost()).sum();
+            text += &format!("\nCost: {cur}{total:.2}\n");
+            pdf_lines.push(format!("Cost: {cur}{total:.2}"));
+            for l in costs.iter().filter(|l| l.to_buy > 0) {
+                text += &format!("  Buy {} x {}\n", l.to_buy, inventory::base_name(&l.name));
+                pdf_lines.push(format!("Buy {} x {}", l.to_buy, inventory::base_name(&l.name)));
+            }
+        }
+        (text, pdf_lines)
+    }
+
+    /// The Wire Links chain as the Arc or Circular Design tab shows it, when
+    /// that tab is set to show the chain (and the Wire Links tab makes one).
+    fn wire_on_tab(&self) -> Option<WireDrawing> {
+        if !self.settings.show_wire || self.wire.mode != WireMode::Chain {
+            return None;
+        }
+        let view = match self.tab {
+            Tab::Circular => WireView::Arc(360.0),
+            Tab::Arc if self.settings.arc_hanging => WireView::Held(self.settings.hand_left, self.settings.hand_right),
+            Tab::Arc => WireView::Arc(self.settings.arc_angle),
+            _ => return None,
+        };
+        Some(self.wire.layout(&parts!(self), self.design.clasp, view))
+    }
+
+    /// "Show: Strung necklace / Wire Links chain" on the Arc and Circular
+    /// Design tabs. True if the choice changed.
+    fn show_choice(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.label("Show:");
+        let mut changed = ui
+            .radio_value(&mut self.settings.show_wire, false, "Strung necklace")
+            .on_hover_text("The design from the Main tab")
+            .changed();
+        changed |= ui
+            .radio_value(&mut self.settings.show_wire, true, "Wire Links chain")
+            .on_hover_text("The bracelet or necklace from the Wire Links tab, with its pendant")
+            .changed();
+        if changed {
+            self.save_settings();
+        }
+        changed
     }
 
     fn wire_view(&self) -> WireView {
@@ -4893,6 +5043,7 @@ impl BeadApp {
         let name = match self.wire.mode {
             WireMode::Chain => "Wire chain",
             WireMode::Earrings => "Wire earrings",
+            WireMode::Hoops => "Wire hoop earrings",
         };
         let Some(path) = platform::save_file(
             &format!("{name}.pdf"),
@@ -4951,6 +5102,10 @@ impl BeadApp {
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.wire.mode, WireMode::Chain, "Bracelet / Necklace");
             ui.radio_value(&mut self.wire.mode, WireMode::Earrings, "Earrings (pair)");
+            ui.radio_value(&mut self.wire.mode, WireMode::Hoops, "Hoop earrings (pair)")
+                .on_hover_text(
+                    "The links' beads on a wire hoop that goes through the ear, closed with an eye and a catch",
+                );
             ui.separator();
             match self.wire.mode {
                 WireMode::Chain => {
@@ -5007,6 +5162,38 @@ impl BeadApp {
                             });
                     }
                     ui.separator();
+                    ui.label("Pendant:");
+                    let shown = self.wire.pendant.clone().unwrap_or_else(|| "none".into());
+                    egui::ComboBox::from_id_salt("wire_pendant")
+                        .selected_text(if shown == STONE_PENDANT {
+                            "the Stone Wraps piece".to_string()
+                        } else {
+                            shown
+                        })
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.wire.pendant, None, "none");
+                            for p in self.pendants.all() {
+                                let label = if p.name == STONE_PENDANT {
+                                    "the Stone Wraps piece"
+                                } else {
+                                    p.name.as_str()
+                                };
+                                ui.selectable_value(&mut self.wire.pendant, Some(p.name.clone()), label);
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "A pendant hanging from the middle of the chain. To hang a Stone Wraps piece, \
+                             tick \"Hang on my Wire Links chain\" on the Stone Wraps tab.",
+                        );
+                    if let Some(name) = self.wire.pendant.as_deref() {
+                        if self.pendants.find_by_name(name).is_none() {
+                            ui.label(RichText::new("(not in the pendant list)").color(Color32::from_rgb(190, 60, 30)))
+                                .on_hover_text("Check the Pendants folder on the Bead & Clasp Folders tab");
+                        }
+                    }
+                    ui.separator();
                     ui.radio_value(&mut self.wire_hanging, false, "Straight");
                     ui.radio_value(&mut self.wire_hanging, true, "Hanging");
                     if self.wire_hanging {
@@ -5017,11 +5204,65 @@ impl BeadApp {
                         );
                     }
                 }
+                WireMode::Hoops => {
+                    ui.label("Hoop:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.wire.hoop_mm)
+                            .range(10.0..=80.0)
+                            .speed(0.2)
+                            .fixed_decimals(0)
+                            .suffix(" mm across"),
+                    )
+                    .on_hover_text("Inside size: bend it round something this size (a jar, a marker, a ring mandrel)");
+                    egui::ComboBox::from_id_salt("hoop_gauge")
+                        .selected_text(format!("{} ga", self.wire.hoop_gauge))
+                        .show_ui(ui, |ui| {
+                            for g in [16, 18, 20, 21, 22] {
+                                ui.selectable_value(
+                                    &mut self.wire.hoop_gauge,
+                                    g,
+                                    format!("{g} ga ({:.2} mm)", gauge_mm(g)),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text("The hoop wire (half hard): 20 ga suits most ears; 18 ga is sturdier");
+                    ui.radio_value(&mut self.wire.hoop_style, HoopStyle::Beaded, "Beaded")
+                        .on_hover_text(HoopStyle::Beaded.label());
+                    ui.radio_value(&mut self.wire.hoop_style, HoopStyle::Wrapped, "Wrapped")
+                        .on_hover_text(HoopStyle::Wrapped.label());
+                    if self.wire.hoop_style == HoopStyle::Wrapped {
+                        egui::ComboBox::from_id_salt("hoop_wrap_gauge")
+                            .selected_text(format!("{} ga wrap", self.wire.wrap_gauge))
+                            .show_ui(ui, |ui| {
+                                for g in [24, 26, 28, 30] {
+                                    ui.selectable_value(
+                                        &mut self.wire.wrap_gauge,
+                                        g,
+                                        format!("{g} ga ({:.2} mm)", gauge_mm(g)),
+                                    );
+                                }
+                            })
+                            .response
+                            .on_hover_text("The thin wire that binds the beads on (dead soft)");
+                        ui.add(
+                            egui::DragValue::new(&mut self.wire.wrap_turns)
+                                .range(1..=12)
+                                .suffix(" turns"),
+                        )
+                        .on_hover_text("Turns round the hoop between beads, and at each end");
+                    }
+                }
                 WireMode::Earrings => {
+                    let cluster = self.wire.cluster() > 0;
                     let _ = ui
-                        .checkbox(&mut self.wire.headpin, "Bottom link on a head pin")
-                        .on_hover_text("The last link has one loop, at the top, and a head pin at the bottom");
-                    if self.wire.headpin {
+                        .add_enabled(
+                            !cluster,
+                            egui::Checkbox::new(&mut self.wire.headpin, "Bottom link on a head pin"),
+                        )
+                        .on_hover_text("The last link has one loop, at the top, and a head pin at the bottom")
+                        .on_disabled_hover_text("With a cluster of dangles, the bottom link keeps its loop for them");
+                    if self.wire.headpin && !cluster {
                         ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Bought, "bought");
                         ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Spiral, "spiral (hand-made)");
                     }
@@ -5030,6 +5271,48 @@ impl BeadApp {
                     ui.radio_value(&mut self.wire.ear_wires, EarWireKind::Bought, "bought");
                     ui.radio_value(&mut self.wire.ear_wires, EarWireKind::Handmade, "hand-made");
                 }
+            }
+            // Dangles: beads on head pins (their beads are set in the Dangle box below the links).
+            ui.separator();
+            ui.label("Dangles:");
+            if self.wire.mode == WireMode::Chain {
+                ui.add(
+                    egui::DragValue::new(&mut self.wire.dangle_every)
+                        .range(0..=8)
+                        .prefix("every "),
+                )
+                .on_hover_text(
+                    "A dangle at every join (1), every other join (2)… counted out from the middle; 0 for none",
+                );
+                ui.label(match self.wire.dangle_every {
+                    0 => "(none)",
+                    1 => "join",
+                    _ => "joins",
+                });
+            } else {
+                ui.add(
+                    egui::DragValue::new(&mut self.wire.dangle_count)
+                        .range(0..=MAX_DANGLES)
+                        .suffix(" each"),
+                )
+                .on_hover_text(if self.wire.mode == WireMode::Hoops {
+                    "Dangles hanging from the bottom of each hoop, between the beads"
+                } else {
+                    "A cluster of dangles from the bottom loop of each earring"
+                });
+            }
+            let wanted = if self.wire.mode == WireMode::Chain {
+                self.wire.dangle_every > 0
+            } else {
+                self.wire.dangle_count > 0
+            };
+            if wanted && self.wire.dangle.beads.is_empty() {
+                ui.label(RichText::new("(add beads to the Dangle box)").color(Color32::from_rgb(190, 60, 30)));
+            }
+            let headpin_shown = self.wire.mode == WireMode::Earrings && self.wire.headpin && self.wire.cluster() == 0;
+            if wanted && !headpin_shown {
+                ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Bought, "bought head pins");
+                ui.radio_value(&mut self.wire.headpin_kind, HeadPinKind::Spiral, "spiral (hand-made)");
             }
         });
 
@@ -5084,6 +5367,9 @@ impl BeadApp {
                 self.anim_source = AnimSource::Loop(self.wire.loop_style);
                 self.anim_t = 0.0;
                 self.anim_playing = true;
+            }
+            if self.wire.mode == WireMode::Hoops {
+                return;
             }
             ui.separator();
             ui.label("Join:");
@@ -5171,27 +5457,8 @@ impl BeadApp {
         ui.separator();
 
         // What it takes to make it, and the drawing.
-        let report = self.wire.report(&parts!(self), self.design.clasp);
         let dr = self.wire.layout(&parts!(self), self.design.clasp, self.wire_view());
-        let mut text = report.text();
-        let mut pdf_lines = report.summary.clone();
-        if !report.items.is_empty() {
-            pdf_lines.push(String::new());
-            pdf_lines.extend(report.items.iter().map(|(c, n)| format!("{c:>3}  {n}")));
-            pdf_lines.push(String::new());
-            pdf_lines.extend(report.cut_list.iter().cloned());
-        }
-        if !report.items.is_empty() && !self.inventory.is_empty() {
-            let costs = self.inventory.cost(&report.items);
-            let cur = &self.settings.currency;
-            let total: f64 = costs.iter().map(|l| l.cost()).sum();
-            text += &format!("\nCost: {cur}{total:.2}\n");
-            pdf_lines.push(format!("Cost: {cur}{total:.2}"));
-            for l in costs.iter().filter(|l| l.to_buy > 0) {
-                text += &format!("  Buy {} x {}\n", l.to_buy, inventory::base_name(&l.name));
-                pdf_lines.push(format!("Buy {} x {}", l.to_buy, inventory::base_name(&l.name)));
-            }
-        }
+        let (mut text, pdf_lines) = self.wire_text_and_pdf_lines();
         if copy_text {
             ctx.copy_text(text.clone());
             self.status = "Wire Links list copied.".into();
@@ -5264,6 +5531,9 @@ impl BeadApp {
         }
         if self.anim_open {
             self.wire_anim_window(ctx);
+        }
+        if self.turn_open {
+            self.turn_window(ctx);
         }
     }
 
@@ -5343,6 +5613,10 @@ impl BeadApp {
                         );
                         (anim.frame(anim.duration()), caps, info)
                     }
+                    AnimSource::Stone => {
+                        let a = StoneAnimation::new(&self.wire.stone, self.wire.metal);
+                        (self.wire.stone.drawing(self.wire.metal), a.captions, String::new())
+                    }
                 };
                 ui.label(info);
                 ui.add_space(4.0);
@@ -5355,7 +5629,7 @@ impl BeadApp {
                 if let Some(fit) = anim_frame_bounds(&frame)
                     .and_then(|b| Fit::for_box(b, area.width() as f64, area.height() as f64, 18.0))
                 {
-                    paint_anim_frame(&painter, area, &frame, fit);
+                    paint_anim_frame(&painter, area, &frame, fit, None);
                 }
                 ui.add_space(4.0);
 
@@ -5440,6 +5714,828 @@ impl BeadApp {
             self.anim_playing = true;
         }
         self.wire_frame_end(&ctx, before, wire_label);
+    }
+
+    /// The stone picture for the Stone Wraps drawing and animation, redrawn
+    /// when the stone changes (but not while a size is being dragged).
+    fn stone_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+        let st = &self.wire.stone;
+        let fresh = self.stone_tex.as_ref().is_some_and(|(drawn, _)| {
+            drawn.shape == st.shape
+                && drawn.width_mm == st.width_mm
+                && drawn.height_mm == st.height_mm
+                && drawn.thick_mm == st.thick_mm
+                && drawn.look == st.look
+                && drawn.seed == st.seed
+        });
+        let busy = ctx.input(|i| i.pointer.any_down());
+        if !fresh && (!busy || self.stone_tex.is_none()) {
+            let img = st.stone_picture();
+            let colour =
+                egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.pixels);
+            match &mut self.stone_tex {
+                Some((drawn, t)) => {
+                    t.set(colour, egui::TextureOptions::LINEAR);
+                    *drawn = st.clone();
+                }
+                None => {
+                    let t = ctx.load_texture("stone_wrap", colour, egui::TextureOptions::LINEAR);
+                    self.stone_tex = Some((st.clone(), t));
+                }
+            }
+        }
+        self.stone_tex.as_ref().map(|(_, t)| t.id())
+    }
+
+    /// Stone Wraps: a cabochon in a wire frame. The stone's size, shape and
+    /// look, the frame, a drawing, what to cut and buy, the steps, and Show Me How.
+    fn stone_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let before = self.wire.clone();
+        let mut show_me = false;
+        let mut export: Option<bool> = None;
+        let mut copy_text = false;
+        let mut save_copy = false;
+        let mut toggle_pendant: Option<bool> = None;
+        let mut toggle_chain: Option<bool> = None;
+        let report = self.wire.stone.report(self.wire.metal);
+        let mut text = report.text();
+        if !self.inventory.is_empty() {
+            let costs = self.inventory.cost(&report.items);
+            let cur = &self.settings.currency;
+            let total: f64 = costs.iter().map(|l| l.cost()).sum();
+            text += &format!("\nCost: {cur}{total:.2}\n");
+            for l in costs.iter().filter(|l| l.to_buy > 0) {
+                text += &format!("  Buy {} x {}\n", l.to_buy, inventory::base_name(&l.name));
+            }
+        }
+        let full = ui.available_size();
+        ui.horizontal_top(|ui| {
+            // Settings.
+            ui.vertical(|ui| {
+                ui.set_width(330.0);
+                ui.set_max_height(full.y);
+                egui::ScrollArea::vertical()
+                    .id_salt("stone_left")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Stone Wraps").strong().size(16.0));
+                        ui.horizontal(|ui| {
+                            ui.label("Style:");
+                            let old = self.wire.stone.style;
+                            let style = &mut self.wire.stone.style;
+                            egui::ComboBox::from_id_salt("stone_style")
+                                .selected_text(style.label())
+                                .show_ui(ui, |ui| {
+                                    for s in WrapStyle::ALL {
+                                        ui.selectable_value(style, s, s.label());
+                                    }
+                                });
+                            if self.wire.stone.style != old {
+                                self.wire.stone.suit_style(old);
+                            }
+                        });
+                        let style = self.wire.stone.style;
+                        let cage = style == WrapStyle::Cage;
+                        let freeform = style == WrapStyle::Freeform;
+                        let drilled = style.drilled();
+                        ui.label(
+                            RichText::new(match style {
+                                WrapStyle::Briolette => {
+                                    "A stone drilled side to side across its top. The wire goes through, both ends \
+                                     come up into a triangle, and the long end makes a wrapped loop."
+                                }
+                                WrapStyle::Drop => {
+                                    "A stone drilled front to back near its top. The ends come up over the front and \
+                                     back, meet above it, and the long end makes a wrapped loop."
+                                }
+                                WrapStyle::Cage => {
+                                    "Wires crossed into a star under the stone, their ribs brought up over the \
+                                     front and back and gathered above it, with belts of thin wire round the middle."
+                                }
+                                WrapStyle::Freeform => {
+                                    "Wires laid across the back and wrapped round the stone in loose, curving \
+                                     crossings over the front and back, a different pattern each time."
+                                }
+                                WrapStyle::Frame => {
+                                    "A flat-backed stone held by a frame of square wires, bound with half-round \
+                                     wire, with prongs, a bail and spirals at the top."
+                                }
+                            })
+                            .small(),
+                        );
+                        ui.add_space(6.0);
+                        let st = &mut self.wire.stone;
+                        ui.label(RichText::new("The stone").strong());
+                        egui::Grid::new("stone_grid")
+                            .num_columns(2)
+                            .spacing([8.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label("Shape:");
+                                egui::ComboBox::from_id_salt("stone_shape")
+                                    .selected_text(st.shape.label())
+                                    .show_ui(ui, |ui| {
+                                        for sh in StoneShape::ALL {
+                                            ui.selectable_value(&mut st.shape, sh, sh.label());
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Size:");
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut st.width_mm)
+                                            .range(8.0..=80.0)
+                                            .speed(0.2)
+                                            .fixed_decimals(0)
+                                            .suffix(" mm across"),
+                                    );
+                                    ui.add(
+                                        egui::DragValue::new(&mut st.height_mm)
+                                            .range(8.0..=80.0)
+                                            .speed(0.2)
+                                            .fixed_decimals(0)
+                                            .suffix(" mm tall"),
+                                    );
+                                });
+                                ui.end_row();
+                                ui.label("Thickness:");
+                                ui.add(
+                                    egui::DragValue::new(&mut st.thick_mm)
+                                        .range(1.0..=20.0)
+                                        .speed(0.1)
+                                        .fixed_decimals(1)
+                                        .suffix(" mm"),
+                                )
+                                .on_hover_text(if drilled {
+                                    "Front to back"
+                                } else {
+                                    "How high the dome is, back to top"
+                                });
+                                ui.end_row();
+                                ui.label("Look:");
+                                ui.horizontal(|ui| {
+                                    egui::ComboBox::from_id_salt("stone_look")
+                                        .selected_text(st.look_name())
+                                        .show_ui(ui, |ui| {
+                                            for (i, p) in PRESETS.iter().enumerate() {
+                                                ui.selectable_value(&mut st.look, i, p.name);
+                                            }
+                                        });
+                                    if ui
+                                        .button("New pattern")
+                                        .on_hover_text("The same colours, a different stone")
+                                        .clicked()
+                                    {
+                                        st.seed = st.seed.wrapping_add(1);
+                                    }
+                                });
+                                ui.end_row();
+                            });
+                        if st.width_mm == st.height_mm && st.shape == StoneShape::Oval {
+                            ui.label(RichText::new("Same width and height: a round stone.").small());
+                        }
+
+                        ui.add_space(6.0);
+                        if drilled {
+                            ui.label(RichText::new("The wrap").strong());
+                            egui::Grid::new("drilled_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label("Wire:");
+                                    gauge_box(ui, "stone_drop_gauge", &mut st.drop_gauge);
+                                    ui.end_row();
+                                    ui.label("Hole:");
+                                    ui.add(
+                                        egui::DragValue::new(&mut st.drill_mm)
+                                            .range(1.0..=8.0)
+                                            .speed(0.1)
+                                            .fixed_decimals(1)
+                                            .suffix(" mm below the top"),
+                                    )
+                                    .on_hover_text(
+                                        "Where the drill hole is: its middle, measured from the top of the stone",
+                                    );
+                                    ui.end_row();
+                                    ui.label("Loop:");
+                                    ui.add(
+                                        egui::DragValue::new(&mut st.bail_mm)
+                                            .range(2.0..=12.0)
+                                            .speed(0.1)
+                                            .fixed_decimals(1)
+                                            .suffix(" mm inside"),
+                                    )
+                                    .on_hover_text("The wrapped loop the necklace goes through");
+                                    ui.end_row();
+                                    ui.label("Neck wraps:");
+                                    ui.add(egui::DragValue::new(&mut st.wraps).range(2..=8).suffix(" turns"))
+                                        .on_hover_text("Round the neck under the loop");
+                                    ui.end_row();
+                                    ui.label("Cap:");
+                                    ui.checkbox(&mut st.cap, "Wrapped cap")
+                                        .on_hover_text("Keep wrapping down over the triangle and the top of the stone");
+                                    ui.end_row();
+                                    ui.label("Stone:");
+                                    ui.checkbox(&mut st.faceted, "Faceted");
+                                    ui.end_row();
+                                    ui.label("Metal:");
+                                    egui::ComboBox::from_id_salt("stone_metal_drilled")
+                                        .selected_text(self.wire.metal.label())
+                                        .show_ui(ui, |ui| {
+                                            for m in Metal::ALL {
+                                                ui.selectable_value(&mut self.wire.metal, m, m.label());
+                                            }
+                                        });
+                                    ui.end_row();
+                                });
+                            ui.label(
+                                RichText::new(
+                                    "Round wire, half hard: 24 ga suits most stones; use 26 ga if the hole is very \
+                                     small. The metal is shared with Wire Links.",
+                                )
+                                .small(),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(match style {
+                                    WrapStyle::Cage => "The cage",
+                                    WrapStyle::Freeform => "The wrap",
+                                    _ => "The frame",
+                                })
+                                .strong(),
+                            );
+                            egui::Grid::new("frame_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label(match style {
+                                        WrapStyle::Cage => "Cage wires:",
+                                        WrapStyle::Freeform => "Wrapping wires:",
+                                        _ => "Frame wires:",
+                                    });
+                                    ui.horizontal(|ui| {
+                                        let range = if freeform { 1..=3 } else { 2..=4 };
+                                        st.frame_wires = st.frame_wires.clamp(*range.start(), *range.end());
+                                        for n in range {
+                                            ui.radio_value(&mut st.frame_wires, n, n.to_string());
+                                        }
+                                        if cage {
+                                            ui.label(format!("({} ribs)", 2 * st.frame_wires.clamp(2, 4)));
+                                        }
+                                    });
+                                    ui.end_row();
+                                    ui.label(match style {
+                                        WrapStyle::Cage => "Cage wire:",
+                                        WrapStyle::Freeform => "Wrapping wire:",
+                                        _ => "Frame wire:",
+                                    });
+                                    gauge_box(ui, "stone_frame_gauge", &mut st.frame_gauge);
+                                    ui.end_row();
+                                    ui.label(if cage {
+                                        "Binding and belt wire:"
+                                    } else {
+                                        "Binding wire:"
+                                    });
+                                    gauge_box(ui, "stone_bind_gauge", &mut st.bind_gauge);
+                                    ui.end_row();
+                                    if freeform {
+                                        ui.label("Binding turns:");
+                                        ui.add(egui::DragValue::new(&mut st.wraps).range(2..=8).suffix(" turns"))
+                                            .on_hover_text("Round the ends above the stone");
+                                        ui.end_row();
+                                        ui.label("Crossings each way:");
+                                        ui.horizontal(|ui| {
+                                            for n in 1..=3 {
+                                                ui.radio_value(&mut st.loops, n, n.to_string());
+                                            }
+                                            ui.label(format!(
+                                                "each wire ({} crossings in all, half front, half back)",
+                                                2 * st.loops.clamp(1, 3)
+                                            ));
+                                        });
+                                        ui.end_row();
+                                        ui.label("Front spiral:");
+                                        ui.checkbox(&mut st.front_spiral, "A flat spiral on the front");
+                                        ui.end_row();
+                                        ui.label("Pattern:");
+                                        if ui
+                                            .button("New wrap pattern")
+                                            .on_hover_text(
+                                                "Another way round the stone: every freeform piece is different",
+                                            )
+                                            .clicked()
+                                        {
+                                            st.wrap_seed = st.wrap_seed.wrapping_add(1);
+                                        }
+                                        ui.end_row();
+                                    } else if cage {
+                                        ui.label("Binding turns:");
+                                        ui.add(egui::DragValue::new(&mut st.wraps).range(2..=8).suffix(" turns"))
+                                            .on_hover_text(
+                                                "At the crossing under the stone, and round the ends above it",
+                                            );
+                                        ui.end_row();
+                                        ui.label("Belts:");
+                                        ui.horizontal(|ui| {
+                                            for n in 0..=2 {
+                                                ui.radio_value(&mut st.belts, n, n.to_string());
+                                            }
+                                        })
+                                        .response
+                                        .on_hover_text(
+                                            "Thin wire round the stone's middle, looped once round each rib",
+                                        );
+                                        ui.end_row();
+                                    } else {
+                                        ui.label("Bindings:");
+                                        ui.horizontal(|ui| {
+                                            for n in [3, 5, 7] {
+                                                ui.radio_value(&mut st.bindings, n, n.to_string());
+                                            }
+                                            ui.add(
+                                                egui::DragValue::new(&mut st.wraps).range(2..=8).suffix(" turns each"),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("Prongs:");
+                                        ui.horizontal(|ui| {
+                                            for n in 0..=3 {
+                                                ui.radio_value(&mut st.prongs, n, n.to_string());
+                                            }
+                                            ui.label("each side");
+                                        });
+                                        ui.end_row();
+                                    }
+                                    ui.label("Bail:");
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(&mut st.bail_split, true, "Around a bead").on_hover_text(
+                                            "The two wires go up apart, one each side of the necklace's centre bead",
+                                        );
+                                        ui.radio_value(&mut st.bail_split, false, "Together")
+                                            .on_hover_text("The two wires go up side by side");
+                                    });
+                                    ui.end_row();
+                                    if st.bail_split {
+                                        ui.label("Centre bead:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut st.bail_bead_mm)
+                                                .range(3.0..=20.0)
+                                                .speed(0.1)
+                                                .fixed_decimals(1)
+                                                .suffix(" mm"),
+                                        )
+                                        .on_hover_text("The necklace bead that sits between the two bail wires");
+                                        ui.end_row();
+                                    }
+                                    ui.label("Bail rod:");
+                                    ui.add(
+                                        egui::DragValue::new(&mut st.bail_mm)
+                                            .range(2.0..=12.0)
+                                            .speed(0.1)
+                                            .fixed_decimals(1)
+                                            .suffix(" mm"),
+                                    )
+                                    .on_hover_text(
+                                        "The rod the bail wires are folded over, so the hole the necklace goes through",
+                                    );
+                                    ui.end_row();
+                                    ui.label("Metal:");
+                                    egui::ComboBox::from_id_salt("stone_metal")
+                                        .selected_text(self.wire.metal.label())
+                                        .show_ui(ui, |ui| {
+                                            for m in Metal::ALL {
+                                                ui.selectable_value(&mut self.wire.metal, m, m.label());
+                                            }
+                                        });
+                                    ui.end_row();
+                                });
+                            ui.label(
+                                RichText::new(if cage {
+                                    "Cage wire is round and half hard; binding and belt wire is round and dead soft. \
+                                 The metal is shared with Wire Links."
+                                } else if freeform {
+                                    "Wrapping wire is round and half hard; binding wire is round and dead soft. \
+                                 The metal is shared with Wire Links."
+                                } else {
+                                    "Frame wire is square and half hard; binding wire is half-round and dead soft. \
+                                 The metal is shared with Wire Links."
+                                })
+                                .small(),
+                            );
+                            if self.wire.stone.bind_gauge <= self.wire.stone.frame_gauge {
+                                ui.label(
+                                RichText::new(
+                                    "The binding wire is usually thinner than the frame or cage wire (a higher gauge).",
+                                )
+                                .color(Color32::from_rgb(190, 60, 30)),
+                            );
+                            }
+                        }
+                        if ui.button("Back to the usual settings").clicked() {
+                            let keep = (self.wire.stone.look, self.wire.stone.seed, self.wire.stone.style);
+                            self.wire.stone = StoneWrap::default();
+                            (self.wire.stone.look, self.wire.stone.seed, self.wire.stone.style) = keep;
+                            self.wire.stone.suit_style(WrapStyle::Frame);
+                        }
+
+                        // What to cut and buy, and the steps.
+                        ui.separator();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut text.as_str())
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+            });
+            ui.separator();
+            // The drawing and the buttons.
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(colour_button("Show Me How…", AUTO_GOLD))
+                        .on_hover_text("Watch it being made, step by step")
+                        .clicked()
+                    {
+                        show_me = true;
+                    }
+                    if ui
+                        .add(colour_button("Turn it in 3D…", AUTO_GOLD))
+                        .on_hover_text("See the finished piece from any side: drag to turn it")
+                        .clicked()
+                    {
+                        self.turn_open = true;
+                    }
+                    if ui.add(colour_button("Save Image", FILE_TAN)).clicked() {
+                        export = Some(false);
+                    }
+                    if ui.add(colour_button("Print / PDF", FILE_TAN)).clicked() {
+                        export = Some(true);
+                    }
+                    if ui.button("Copy List to Clipboard").clicked() {
+                        copy_text = true;
+                        self.status = "Stone Wraps list copied.".into();
+                    }
+                    if ui
+                        .button("Save a Copy as Pendant")
+                        .on_hover_text(
+                            "Keep this piece as a pendant of its own (a new picture each time), \
+                             to pick later on the Pendants tab",
+                        )
+                        .clicked()
+                    {
+                        save_copy = true;
+                    }
+                });
+                let mut on_chain = self.wire.pendant.as_deref() == Some(STONE_PENDANT);
+                let mut on = self.stone_on_necklace();
+                if ui
+                    .checkbox(&mut on, "Hang on my necklace")
+                    .on_hover_text(
+                        "Use this piece as the pendant on your strung design. It follows every change \
+                         you make here.",
+                    )
+                    .changed()
+                {
+                    toggle_pendant = Some(on);
+                }
+                if ui
+                    .checkbox(&mut on_chain, "Hang on my Wire Links chain")
+                    .on_hover_text(
+                        "Use this piece as the pendant in the middle of your Wire Links chain. It follows every \
+                         change you make here.",
+                    )
+                    .changed()
+                {
+                    toggle_chain = Some(on_chain);
+                }
+                let (drop, width) = self.wire.stone.size_mm();
+                ui.label(format!(
+                    "{:.1} cm from the top of the bail, {:.1} cm across ({:.2} x {:.2} in).",
+                    drop / 10.0,
+                    width / 10.0,
+                    drop / 25.4,
+                    width / 25.4
+                ));
+                let tex = self.stone_texture(&ctx);
+                let frame = self.wire.stone.drawing(self.wire.metal);
+                let size = Vec2::new(ui.available_width(), ui.available_height().max(200.0));
+                let (resp, painter) = ui.allocate_painter(size, Sense::hover());
+                let area = resp.rect;
+                painter.rect_filled(area, 6.0, Color32::WHITE);
+                if let Some(fit) = anim_frame_bounds(&frame)
+                    .and_then(|b| Fit::for_box(b, area.width() as f64, area.height() as f64, 24.0))
+                {
+                    paint_anim_frame(&painter, area, &frame, fit, tex);
+                }
+            });
+        });
+        if copy_text {
+            ctx.copy_text(text);
+        }
+        if show_me {
+            self.anim_source = AnimSource::Stone;
+            self.anim_open = true;
+            self.anim_t = 0.0;
+            self.anim_playing = true;
+        }
+        if save_copy {
+            self.stone_save_pendant_copy();
+        }
+        match toggle_chain {
+            Some(true) => {
+                if self.stone_pendant_ready() {
+                    self.wire.mode = WireMode::Chain;
+                    self.wire.pendant = Some(STONE_PENDANT.to_string());
+                    self.status = "The Stone Wraps piece hangs from the middle of your Wire Links chain. \
+                                   It follows your changes here."
+                        .into();
+                }
+            }
+            Some(false) => {
+                self.wire.pendant = None;
+                self.status = "The Stone Wraps piece is off the Wire Links chain.".into();
+            }
+            None => {}
+        }
+        match toggle_pendant {
+            Some(true) => self.stone_hang_on_necklace(),
+            Some(false) => {
+                self.push_undo();
+                self.design.use_pendant = false;
+                self.dirty = true;
+                self.draw_design();
+                self.status = "The Stone Wraps piece is off the necklace.".into();
+            }
+            None => {}
+        }
+        match export {
+            Some(false) => self.stone_save_image(),
+            Some(true) => self.stone_print(),
+            None => {}
+        }
+        self.wire_frame_end(&ctx, before, None);
+    }
+
+    /// Is the Stone Wraps piece the pendant on the strung design?
+    fn stone_on_necklace(&self) -> bool {
+        self.design.use_pendant
+            && self
+                .design
+                .pendant
+                .and_then(|i| self.pendants.get(i))
+                .is_some_and(|p| p.name == STONE_PENDANT)
+    }
+
+    /// Where Stone Wraps pendant pictures go: the Pendants folder, or, with none
+    /// set, Beads/Generated/Pendants (pendants are then the beads with "Pendant"
+    /// in their name). `ask` asks for the Beads folder if there isn't one.
+    fn stone_pendant_dir(&mut self, ask: bool) -> Option<(PathBuf, bool)> {
+        let pendant_dir = Path::new(&self.settings.pendant_folder);
+        if !self.settings.pendant_folder.is_empty() && platform::is_dir(pendant_dir) {
+            return Some((pendant_dir.to_path_buf(), false));
+        }
+        let root = if ask {
+            self.maker_root()?
+        } else {
+            let beads = PathBuf::from(&self.settings.bead_folder);
+            if self.settings.bead_folder.is_empty() || !platform::is_dir(&beads) {
+                return None;
+            }
+            beads.join("Generated")
+        };
+        Some((root.join("Pendants"), true))
+    }
+
+    /// Writes the piece as a life-size pendant picture `<stem>.png` (see-through,
+    /// without the necklace) and its BeadGuide `.txt`, with the hang point where
+    /// the necklace goes through the bail. Returns the picture's path, size and
+    /// adjustments.
+    fn stone_write_pendant(&mut self, dir: &Path, stem: &str) -> Option<(PathBuf, u32, u32, beads_core::BeadAdjust)> {
+        let path = dir.join(format!("{stem}.png"));
+        let (img, hang) = self.wire.stone.pendant_picture(self.wire.metal);
+        let drop = (img.height as f64 / 2.0 - hang).round() as i32;
+        let adjust = beads_core::BeadAdjust {
+            string_width_px: 0,
+            x_shift_px: -((img.width as i32 + 1) / 2),
+            y_offset_px: if drop == 0 { 1 } else { drop },
+        };
+        let txt = adjust.to_text("", &format!("{stem}.png"), img.height);
+        let result = platform::create_dir_all(dir)
+            .and_then(|_| encode_png(&img))
+            .and_then(|png| platform::write(&path, png))
+            .and_then(|_| platform::write(&path.with_extension("txt"), txt));
+        match result {
+            Ok(()) => {
+                self.images.forget(&path);
+                Some((path, img.width, img.height, adjust))
+            }
+            Err(e) => {
+                self.status = format!("Could not save {}: {e}", path.display());
+                None
+            }
+        }
+    }
+
+    /// After a pendant picture was rewritten: its new size and hang point in
+    /// the pendant list (and the bead list, when pendants come from there).
+    /// Returns false if it isn't listed yet.
+    fn stone_update_pendant_entry(&mut self, stem: &str, w: u32, h: u32, adjust: beads_core::BeadAdjust) -> bool {
+        if let Some(b) = self.catalog.find_by_name(stem).and_then(|i| self.catalog.get_mut(i)) {
+            (b.width_px, b.height_px, b.adjust) = (w, h, adjust);
+        }
+        match self.pendants.find_by_name(stem).and_then(|i| self.pendants.get_mut(i)) {
+            Some(p) => {
+                (p.width_px, p.height_px, p.adjust) = (w, h, adjust);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Writes the linked pendant picture for the piece as it is now and makes
+    /// sure it is in the pendant list. False (with a message) if it couldn't.
+    fn stone_pendant_ready(&mut self) -> bool {
+        let Some((dir, in_beads)) = self.stone_pendant_dir(true) else {
+            return false;
+        };
+        let Some((_, w, h, adjust)) = self.stone_write_pendant(&dir, STONE_PENDANT) else {
+            return false;
+        };
+        if !self.stone_update_pendant_entry(STONE_PENDANT, w, h, adjust) {
+            // New: read the folder again so it is listed.
+            if in_beads {
+                self.reload_beads_keeping_design();
+            }
+            self.load_pendants();
+        }
+        self.stone_pendant_drawn = Some((self.wire.stone.clone(), self.wire.metal));
+        if self.pendants.find_by_name(STONE_PENDANT).is_none() {
+            self.status = format!(
+                "Saved {STONE_PENDANT}.png in {}, but it isn't in the pendant list: check the Pendants folder \
+                 on the Bead & Clasp Folders tab.",
+                dir.display()
+            );
+            return false;
+        }
+        true
+    }
+
+    /// "Hang on my necklace" ticked: the piece becomes the design's pendant.
+    fn stone_hang_on_necklace(&mut self) {
+        if !self.stone_pendant_ready() {
+            return;
+        }
+        let Some(i) = self.pendants.find_by_name(STONE_PENDANT) else {
+            return;
+        };
+        self.push_undo();
+        self.design.pendant = Some(i);
+        self.design.use_pendant = true;
+        self.dirty = true;
+        self.stone_pendant_drawn = Some((self.wire.stone.clone(), self.wire.metal));
+        self.draw_design();
+        self.status = "The Stone Wraps piece hangs on your necklace (Main and Circular Design tabs). \
+                       It follows your changes here."
+            .into();
+    }
+
+    /// While the piece hangs on the necklace: redraw its pendant picture when
+    /// the wrap changes (once a drag has finished). Called every frame.
+    fn stone_pendant_follow(&mut self, ctx: &egui::Context) {
+        let on_chain = self.wire.pendant.as_deref() == Some(STONE_PENDANT);
+        if !(self.stone_on_necklace() || on_chain) || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let now = (self.wire.stone.clone(), self.wire.metal);
+        if self.stone_pendant_drawn.as_ref() == Some(&now) {
+            return;
+        }
+        self.stone_pendant_drawn = Some(now);
+        let Some((dir, _)) = self.stone_pendant_dir(false) else {
+            return;
+        };
+        if let Some((_, w, h, adjust)) = self.stone_write_pendant(&dir, STONE_PENDANT) {
+            self.stone_update_pendant_entry(STONE_PENDANT, w, h, adjust);
+            self.draw_design();
+        }
+    }
+
+    /// "Save a Copy as Pendant": a pendant of its own, never overwritten
+    /// (...Pendant, ...2Pendant, ...), to pick on the Pendants tab.
+    fn stone_save_pendant_copy(&mut self) {
+        let Some((dir, in_beads)) = self.stone_pendant_dir(true) else {
+            return;
+        };
+        let base = self.wire.stone.pendant_name();
+        let mut stem = base.clone();
+        let mut n = 2;
+        while platform::exists(&dir.join(format!("{stem}.png"))) {
+            stem = format!("{}{n}Pendant", base.trim_end_matches("Pendant"));
+            n += 1;
+        }
+        if self.stone_write_pendant(&dir, &stem).is_none() {
+            return;
+        }
+        if in_beads {
+            self.reload_beads_keeping_design();
+        }
+        self.load_pendants();
+        self.status = format!(
+            "Saved {stem}.png in {}. Pick it on the Pendants tab to hang it on a design.",
+            dir.display()
+        );
+    }
+
+    fn stone_save_image(&mut self) {
+        let start = (!self.settings.images_folder.is_empty()).then(|| PathBuf::from(&self.settings.images_folder));
+        let Some(path) = platform::save_file("StoneWrap.png", Filter("PNG image", &["png"]), start.as_deref()) else {
+            return;
+        };
+        let Some(canvas) = self.wire.stone.picture(self.wire.metal, 2000, [255, 255, 255]) else {
+            return;
+        };
+        self.status = match encode_png(&canvas).and_then(|png| platform::write(&path, png)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Could not save image: {e}"),
+        };
+    }
+
+    fn stone_print(&mut self) {
+        let start = (!self.settings.images_folder.is_empty()).then(|| PathBuf::from(&self.settings.images_folder));
+        let name = match self.wire.stone.style {
+            WrapStyle::Cage => "Stone cage",
+            WrapStyle::Freeform => "Freeform stone wrap",
+            WrapStyle::Frame => "Stone wrap",
+            WrapStyle::Briolette => "Briolette wrap",
+            WrapStyle::Drop => "Top-drilled drop wrap",
+        };
+        let Some(path) = platform::save_file(
+            &format!("{name}.pdf"),
+            Filter("PDF document", &["pdf"]),
+            start.as_deref(),
+        ) else {
+            return;
+        };
+        let st = &self.wire.stone;
+        let Some(canvas) = st.picture(self.wire.metal, 1500, [255, 255, 255]) else {
+            return;
+        };
+        let report = st.report(self.wire.metal);
+        let mut lines = report.summary.clone();
+        lines.push(String::new());
+        lines.extend(report.items.iter().map(|(c, n)| format!("{c:>3}  {n}")));
+        lines.push(String::new());
+        lines.extend(report.cut_list.iter().cloned());
+        lines.push(String::new());
+        lines.extend(report.steps.iter().cloned());
+        let rgb: Vec<u8> = canvas.pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let mut jpeg = Vec::new();
+        if let Err(e) = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode(
+            &rgb,
+            canvas.width,
+            canvas.height,
+            image::ExtendedColorType::Rgb8,
+        ) {
+            self.status = format!("Could not make the picture: {e}");
+            return;
+        }
+        let date = chrono::Local::now().format("%d %b %Y").to_string();
+        let subtitle = if st.style.drilled() {
+            format!(
+                "Stone Wraps  -  {}, {} ga round {}  -  {date}",
+                st.style.label().to_lowercase(),
+                st.drop_gauge,
+                self.wire.metal.in_text()
+            )
+        } else if st.style != WrapStyle::Frame {
+            format!(
+                "Stone Wraps  -  {}, {} x {} ga and {} ga round {}  -  {date}",
+                st.style.label().to_lowercase(),
+                st.frame_wires,
+                st.frame_gauge,
+                st.bind_gauge,
+                self.wire.metal.in_text()
+            )
+        } else {
+            format!(
+                "Stone Wraps  -  frame wrap, {} x {} ga square and {} ga half-round {}  -  {date}",
+                st.frame_wires,
+                st.frame_gauge,
+                st.bind_gauge,
+                self.wire.metal.in_text()
+            )
+        };
+        let pdf = beads_core::pdf::design_sheet(name, &subtitle, &jpeg, canvas.width, canvas.height, &lines);
+        match platform::write(&path, pdf) {
+            Ok(()) if platform::IS_WEB => self.status = format!("Downloaded {name}.pdf - open it to print."),
+            Ok(()) => {
+                self.status = format!("Saved {} - opening it to print", path.display());
+                if let Err(e) = platform::open_with_system(&path) {
+                    self.status = format!("Saved {} (couldn't open it: {e})", path.display());
+                }
+            }
+            Err(e) => self.status = format!("Could not save {}: {e}", path.display()),
+        }
     }
 
     /// The size settings for one Wire Parts component.
@@ -5573,13 +6669,105 @@ impl BeadApp {
         }
     }
 
+    /// "Turn it in 3D": the finished Stone Wraps piece as a model. Drag to turn
+    /// it round and tip it; Spin turns it by itself.
+    fn turn_window(&mut self, ctx: &egui::Context) {
+        let key = format!("{:?} {:?}", self.wire.stone, self.wire.metal);
+        if !matches!(&self.turn_cache, Some(c) if c.0 == key) {
+            let scene = self.wire.stone.scene3d(self.wire.metal);
+            self.turn_cache = Some((key, scene));
+        }
+        let tex = self.stone_texture(ctx);
+        let Some((_, scene)) = self.turn_cache.take() else {
+            return;
+        };
+        if self.turn_spin {
+            let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
+            self.turn_view.yaw = (self.turn_view.yaw + dt * 0.7) % TAU;
+            ctx.request_repaint();
+        }
+        let mut open = true;
+        let mut save = false;
+        egui::Window::new(format!(
+            "Turn it in 3D: {}",
+            self.wire.stone.style.label().to_lowercase()
+        ))
+        .id(egui::Id::new("turn_window"))
+        .open(&mut open)
+        .default_size([560.0, 720.0])
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let v = &mut self.turn_view;
+                for (label, yaw) in [("Front", 0.0), ("Side", PI / 2.0), ("Back", PI)] {
+                    if ui.button(label).clicked() {
+                        *v = View3d { yaw, pitch: 0.0 };
+                        self.turn_spin = false;
+                    }
+                }
+                if ui.button("Three-quarter").clicked() {
+                    *v = View3d { yaw: 0.5, pitch: 0.2 };
+                    self.turn_spin = false;
+                }
+                ui.checkbox(&mut self.turn_spin, "Spin");
+                if ui
+                    .button("Save Picture")
+                    .on_hover_text("Save this view as a PNG picture")
+                    .clicked()
+                {
+                    save = true;
+                }
+            });
+            ui.label(RichText::new("Drag left and right to turn it, up and down to tip it.").small());
+            let size = Vec2::new(ui.available_width(), ui.available_height().max(200.0));
+            let (resp, painter) = ui.allocate_painter(size, Sense::drag());
+            let area = resp.rect;
+            painter.rect_filled(area, 6.0, Color32::WHITE);
+            if resp.dragged() {
+                let d = resp.drag_delta();
+                self.turn_view.yaw = (self.turn_view.yaw + d.x as f64 * 0.01) % TAU;
+                self.turn_view.pitch = (self.turn_view.pitch + d.y as f64 * 0.01).clamp(-1.3, 1.3);
+                self.turn_spin = false;
+            }
+            paint_scene(&painter, area, &scene, self.turn_view, tex);
+        });
+        if save {
+            self.turn_save_picture(&scene);
+        }
+        self.turn_cache = Some((format!("{:?} {:?}", self.wire.stone, self.wire.metal), scene));
+        if !open {
+            self.turn_open = false;
+            self.turn_spin = false;
+        }
+    }
+
+    /// Saves the 3D view as a picture.
+    fn turn_save_picture(&mut self, scene: &Scene3d) {
+        let start = (!self.settings.images_folder.is_empty()).then(|| PathBuf::from(&self.settings.images_folder));
+        let Some(path) = platform::save_file("StoneWrap3D.png", Filter("PNG image", &["png"]), start.as_deref()) else {
+            return;
+        };
+        let img = render3d(
+            scene,
+            self.turn_view,
+            &self.wire.stone.stone_picture(),
+            1600,
+            [255, 255, 255],
+        );
+        self.status = match encode_png(&img).and_then(|png| platform::write(&path, png)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Could not save image: {e}"),
+        };
+    }
+
     /// The "Show Me How" window: the loop being made, with Play / Pause, steps
     /// back and forward, a slider to any moment, and the speed.
     fn wire_anim_window(&mut self, ctx: &egui::Context) {
         // Rebuild the animation only when the wire settings it uses change.
         let w = &self.wire;
         let key = format!(
-            "{:?} {} {} {} {:?} {} {} {} {} {} {} {} {:?}",
+            "{:?} {} {} {} {:?} {} {} {} {} {} {} {} {:?} {:?}",
             self.anim_source,
             w.gauge,
             w.loop_mm,
@@ -5592,7 +6780,8 @@ impl BeadApp {
             w.spiral_turns,
             w.eye_mm,
             w.toggle_mm,
-            w.hook_bead()
+            w.hook_bead(),
+            w.stone
         );
         let stale = match &self.anim_cache {
             Some(c) => c.0 != key,
@@ -5602,6 +6791,7 @@ impl BeadApp {
             let anim = match self.anim_source {
                 AnimSource::Loop(style) => Anim::Loop(LoopAnimation::new(w, style)),
                 AnimSource::Part(kind) => Anim::Part(PathAnimation::new(&w.part_in(kind, &self.catalog), w.metal)),
+                AnimSource::Stone => Anim::Stone(StoneAnimation::new(&w.stone, w.metal)),
             };
             let bounds = anim.bounds();
             self.anim_cache = Some((key, anim, bounds));
@@ -5625,8 +6815,14 @@ impl BeadApp {
             AnimSource::Loop(LoopStyle::Wrapped) => "Show Me How: a wrapped loop".to_string(),
             AnimSource::Loop(LoopStyle::Simple) => "Show Me How: a simple loop".to_string(),
             AnimSource::Part(kind) => format!("Show Me How: {}", kind.label()),
+            AnimSource::Stone => format!("Show Me How: {}", self.wire.stone.style.label().to_lowercase()),
         };
         let captions = anim.captions();
+        let stone_tex = if matches!(self.anim_source, AnimSource::Stone) {
+            self.stone_texture(ctx)
+        } else {
+            None
+        };
         let mut open = true;
         egui::Window::new(title)
             .id(egui::Id::new("wire_anim_window"))
@@ -5652,6 +6848,17 @@ impl BeadApp {
                     }
                     AnimSource::Part(_) => {
                         ui.label(RichText::new("Uses the sizes set on the Wire Parts tab.").small());
+                    }
+                    AnimSource::Stone => {
+                        let behind = self.wire.stone.style != WrapStyle::Frame;
+                        ui.label(
+                            RichText::new(if behind {
+                                "Uses the stone and wrap set on the Stone Wraps tab. Dashed lines: wire behind the stone."
+                            } else {
+                                "Uses the stone and frame set on the Stone Wraps tab."
+                            })
+                            .small(),
+                        );
                     }
                 });
 
@@ -5714,6 +6921,20 @@ impl BeadApp {
                             for (label, v) in [("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0)] {
                                 ui.radio_value(&mut self.anim_speed, v, label);
                             }
+                            if matches!(self.anim_source, AnimSource::Stone) {
+                                ui.separator();
+                                if ui
+                                    .add_enabled(
+                                        self.anim_t >= total,
+                                        egui::Button::new("Turn it in 3D…"),
+                                    )
+                                    .on_hover_text("When it's finished: see it from any side")
+                                    .on_disabled_hover_text("Play it to the end first")
+                                    .clicked()
+                                {
+                                    self.turn_open = true;
+                                }
+                            }
                         });
                         ui.horizontal(|ui| {
                             ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(120.0);
@@ -5746,7 +6967,7 @@ impl BeadApp {
                     let area = resp.rect;
                     painter.rect_filled(area, 6.0, Color32::WHITE);
                     if let Some(fit) = Fit::for_box(bounds, area.width() as f64, area.height() as f64, 14.0) {
-                        paint_anim_frame(&painter, area, &frame, fit);
+                        paint_anim_frame(&painter, area, &frame, fit, stone_tex);
                     }
                 });
             });
@@ -5771,7 +6992,14 @@ impl BeadApp {
                 );
             });
         ui.add_space(4.0);
-        ui.label(RichText::new("Link pattern").strong());
+        ui.label(
+            RichText::new(if self.wire.mode == WireMode::Hoops {
+                "Beads on the hoop (the links' beads, A first)"
+            } else {
+                "Link pattern"
+            })
+            .strong(),
+        );
         // Which bead + Bead will add.
         match self.list_selection.and_then(|b| self.catalog.get(b)) {
             Some(info) => {
@@ -5792,8 +7020,9 @@ impl BeadApp {
         let mut link_rects: Vec<(usize, Rect)> = Vec::new();
         let mut dragging: Option<(usize, usize, Option<(egui::TextureId, u32, u32)>)> = None;
         let mut dropped: Option<(usize, usize)> = None;
-        for i in 0..n {
-            let selected = self.wire_selected == i;
+        for i in (0..n).chain(std::iter::once(DANGLE)) {
+            let dangle = i == DANGLE;
+            let selected = !dangle && self.wire_selected == i;
             let fill = if selected {
                 SELECTED_GOLD.gamma_multiply(0.35)
             } else {
@@ -5801,6 +7030,15 @@ impl BeadApp {
             };
             let frame = egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if dangle {
+                        ui.label(RichText::new("Dangle").strong()).on_hover_text(
+                            "Beads on a head pin with a loop at the top, top bead first. Set how many under Dangles above.",
+                        );
+                        if ui.add(colour_button("+ Bead", PATTERN_BLUE)).clicked() {
+                            ops.push(WireOp::AddBead(i));
+                        }
+                        return;
+                    }
                     if ui
                         .selectable_label(selected, RichText::new(format!("Link {}", link_letter(i))).strong())
                         .clicked()
@@ -5824,9 +7062,16 @@ impl BeadApp {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    let beads = self.wire.links[i].beads.clone();
+                    let beads = self.wire.beads_of(i).cloned().unwrap_or_default();
                     if beads.is_empty() {
-                        ui.label(RichText::new("(no beads yet - this link is skipped)").italics());
+                        ui.label(
+                            RichText::new(if dangle {
+                                "(no beads - no dangles)"
+                            } else {
+                                "(no beads yet - this link is skipped)"
+                            })
+                            .italics(),
+                        );
                     }
                     for (k, b) in beads.into_iter().enumerate() {
                         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click_and_drag());
@@ -5855,7 +7100,7 @@ impl BeadApp {
                         }
                         if resp
                             .on_hover_text(format!(
-                                "{}\nDrag to move it (also to another link); click to take it off",
+                                "{}\nDrag to move it (also to another link or the dangle); click to take it off",
                                 info.name
                             ))
                             .clicked()
@@ -5947,6 +7192,7 @@ impl eframe::App for BeadApp {
         let mut actions = Vec::new();
         self.receive_colours(ctx);
         self.receive_maker(ctx);
+        self.stone_pendant_follow(ctx);
         // Web: the sample photos have arrived, so show them and work out their colours.
         if let Some((downloaded, failed)) = platform::take_samples_ready() {
             self.images.clear();
@@ -6024,6 +7270,8 @@ impl eframe::App for BeadApp {
             Tab::Main => self.main_tab(ui, &mut actions),
             Tab::Circular => {
                 ui.horizontal(|ui| {
+                    self.show_choice(ui);
+                    ui.separator();
                     if ui.add(colour_button("Save Image", FILE_TAN)).clicked() {
                         actions.push(Action::SaveImage);
                     }
@@ -6034,8 +7282,22 @@ impl eframe::App for BeadApp {
                     {
                         actions.push(Action::PrintPdf);
                     }
-                    ui.checkbox(&mut self.settings.materials_on_picture, "Material List on Picture");
+                    if !self.settings.show_wire {
+                        ui.checkbox(&mut self.settings.materials_on_picture, "Material List on Picture");
+                    }
                 });
+                if self.settings.show_wire {
+                    match self.wire_on_tab() {
+                        Some(dr) => {
+                            let size = ui.available_size();
+                            paint_wire(ui, size, &mut self.images, &parts!(self), &dr, grid, bg);
+                        }
+                        None => {
+                            ui.label("The Wire Links tab is set to earrings or hoops: pick Bracelet / Necklace there to see a chain here.");
+                        }
+                    }
+                    return;
+                }
                 let list = self
                     .settings
                     .materials_on_picture
@@ -6063,6 +7325,7 @@ impl eframe::App for BeadApp {
             Tab::BeadMaker => self.bead_maker_tab(ui, &mut actions),
             Tab::Wire => self.wire_tab(ui),
             Tab::WireParts => self.wire_parts_tab(ui),
+            Tab::Stone => self.stone_tab(ui),
         };
         // Very small screens (phones): scroll around the page instead of squeezing it.
         let screen = ctx.screen_rect().size();
@@ -6530,9 +7793,22 @@ fn paint_wire(
         );
         return;
     };
-    paint_strokes(&painter, area, &dr.back, fit);
-    paint_pieces(&painter, area, images, parts, &dr.pieces, fit, &ctx);
-    paint_strokes(&painter, area, &dr.front, fit);
+    paint_drawing(&painter, area, images, parts, dr, fit, &ctx);
+}
+
+/// A wire drawing scaled by `fit` into `area`: wire behind, the pieces, wire in front.
+fn paint_drawing(
+    painter: &egui::Painter,
+    area: Rect,
+    images: &mut Images,
+    parts: &Parts,
+    dr: &WireDrawing,
+    fit: Fit,
+    ctx: &egui::Context,
+) {
+    paint_strokes(painter, area, &dr.back, fit);
+    paint_pieces(painter, area, images, parts, &dr.pieces, fit, ctx);
+    paint_strokes(painter, area, &dr.front, fit);
 }
 
 /// Wire strokes (300-dpi pixel polylines) scaled by `fit` into `area`.
@@ -6561,12 +7837,20 @@ fn paint_strokes(painter: &egui::Painter, area: Rect, strokes: &[WireStroke], fi
 
 /// One frame of a "Show Me How" animation: wire behind, the bead, the
 /// see-through pliers, then the wire in front.
-fn paint_anim_frame(painter: &egui::Painter, area: Rect, f: &AnimFrame, fit: Fit) {
+fn paint_anim_frame(painter: &egui::Painter, area: Rect, f: &AnimFrame, fit: Fit, stone: Option<egui::TextureId>) {
     let at = |x: f64, y: f64| {
         let (x, y) = fit.apply(x, y);
         area.min + Vec2::new(x as f32, y as f32)
     };
     paint_strokes(painter, area, &f.back, fit);
+    if let (Some(r), Some(tex)) = (f.stone, stone) {
+        painter.image(
+            tex,
+            Rect::from_two_pos(at(r.0, r.1), at(r.2, r.3)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
     if let Some(b) = f.bead {
         let c = at(b.x, b.y);
         let r = (b.r * fit.scale) as f32;
@@ -6588,12 +7872,109 @@ fn paint_anim_frame(painter: &egui::Painter, area: Rect, f: &AnimFrame, fit: Fit
     paint_strokes(painter, area, &f.front, fit);
 }
 
+/// Draws a 3D view of a Stone Wraps piece (farthest first), fitted to `area`.
+fn paint_scene(painter: &egui::Painter, area: Rect, scene: &Scene3d, view: View3d, stone: Option<egui::TextureId>) {
+    let scale = (area.width().min(area.height()) as f64 - 20.0).max(10.0) / (2.0 * scene.radius());
+    let c = area.center();
+    let at = |p: (f64, f64)| Pos2::new(c.x + (p.0 * scale) as f32, c.y + (p.1 * scale) as f32);
+    let col = |rgb: [u8; 3]| Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    // Stone triangles are gathered into one mesh until something else comes.
+    let mut mesh: Option<(bool, egui::Mesh)> = None;
+    let flush = |mesh: &mut Option<(bool, egui::Mesh)>| {
+        if let Some((_, m)) = mesh.take() {
+            painter.add(egui::Shape::mesh(m));
+        }
+    };
+    for item in scene.items(view) {
+        match item {
+            Item3d::Tri {
+                pts,
+                uv,
+                shade,
+                textured,
+                rgb,
+            } => {
+                let textured = textured && stone.is_some();
+                if mesh.as_ref().is_some_and(|m| m.0 != textured) {
+                    flush(&mut mesh);
+                }
+                let (_, m) = mesh.get_or_insert_with(|| {
+                    let mut m = egui::Mesh::default();
+                    if textured {
+                        if let Some(t) = stone {
+                            m.texture_id = t;
+                        }
+                    }
+                    (textured, m)
+                });
+                let base = m.vertices.len() as u32;
+                for k in 0..3 {
+                    let sh = shade[k].clamp(0.0, 1.0);
+                    let (uvp, color) = if textured {
+                        (Pos2::new(uv[k][0], uv[k][1]), Color32::from_gray((sh * 255.0) as u8))
+                    } else {
+                        (egui::epaint::WHITE_UV, col(rgb.map(|v| (v as f32 * sh) as u8)))
+                    };
+                    m.vertices.push(egui::epaint::Vertex {
+                        pos: at(pts[k]),
+                        uv: uvp,
+                        color,
+                    });
+                }
+                m.indices.extend([base, base + 1, base + 2]);
+            }
+            Item3d::Seg {
+                pts,
+                d,
+                edge,
+                body,
+                light,
+            } => {
+                flush(&mut mesh);
+                let w = (d * scale) as f32;
+                let line = |p: &[(f64, f64)], width: f32, rgb: [u8; 3], dy: f64| {
+                    let pts: Vec<Pos2> = p.iter().map(|q| at((q.0, q.1 + dy))).collect();
+                    painter.add(egui::Shape::line(pts, Stroke::new(width, col(rgb))));
+                };
+                // Rounded ends (egui's lines are square), the edge half a wire short.
+                let trimmed = seg_edge(&pts, d);
+                if trimmed.len() > 1 {
+                    line(&trimmed, w, edge, 0.0);
+                    for q in [trimmed[0], trimmed[trimmed.len() - 1]] {
+                        painter.circle_filled(at(q), w / 2.0, col(edge));
+                    }
+                }
+                line(&pts, w * 0.72, body, 0.0);
+                for q in [pts[0], pts[pts.len() - 1]] {
+                    painter.circle_filled(at(q), w * 0.36, col(body));
+                }
+                if w > 2.0 {
+                    line(&pts, w * 0.24, light, -d * 0.16);
+                }
+            }
+            Item3d::Ball { c: bc, r, rgb } => {
+                flush(&mut mesh);
+                let r = (r * scale) as f32;
+                let p = at(bc);
+                painter.circle_filled(p, r, col(rgb));
+                painter.circle_filled(
+                    p + Vec2::new(-0.35 * r, -0.45 * r),
+                    0.22 * r,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+                );
+            }
+        }
+    }
+    flush(&mut mesh);
+}
+
 /// The name of an entry on the Wire Parts tab.
 fn source_name(src: AnimSource) -> String {
     match src {
         AnimSource::Part(k) => k.label().to_string(),
         AnimSource::Loop(LoopStyle::Wrapped) => "Wrapped loop".into(),
         AnimSource::Loop(LoopStyle::Simple) => "Simple loop".into(),
+        AnimSource::Stone => "Frame wrap".into(),
     }
 }
 
@@ -6613,6 +7994,9 @@ fn anim_frame_bounds(f: &AnimFrame) -> Option<(f64, f64, f64, f64)> {
             b.2.max(bd.x + bd.r),
             b.3.max(bd.y + bd.r),
         );
+    }
+    if let Some(r) = f.stone {
+        b = (b.0.min(r.0), b.1.min(r.1), b.2.max(r.2), b.3.max(r.3));
     }
     (b.2 > b.0 && b.3 > b.1).then_some(b)
 }

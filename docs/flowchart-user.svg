@@ -107,13 +107,14 @@
 <path d="M905,405 L1302,405 L1302,850 L1287,850" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
 <rect x="1088" y="384.5" width="104" height="20.5" rx="4" fill="#ffffff"/>
 <text x="1140" y="398" font-size="13.5" font-weight="bold" fill="#444" text-anchor="middle">wire-wrapped</text>
-<rect x="955.0" y="790.0" width="330" height="128" rx="10" fill="#f6e3d6" stroke="#b8733e" stroke-width="2"/>
+<rect x="955.0" y="790.0" width="330" height="146" rx="10" fill="#f6e3d6" stroke="#b8733e" stroke-width="2"/>
 <text x="1120" y="817.1" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Wire Links tab</text>
 <text x="1120" y="837.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Beads on wire joined by loops or figure-8s:</text>
 <text x="1120" y="855.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">bracelet, necklace or earrings</text>
 <text x="1120" y="873.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Automatic Pattern, + Bead, drag beads</text>
 <text x="1120" y="891.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Wire Parts: clasps, ear wires, spirals</text>
-<path d="M1120,918 L1120,1340 L965,1340" fill="none" stroke="#555" stroke-width="2"/>
+<text x="1120" y="909.1" font-size="13.5" font-weight="normal" fill="#333" text-anchor="middle">Stone Wraps: frame, cage or freeform</text>
+<path d="M1120,936 L1120,1340 L965,1340" fill="none" stroke="#555" stroke-width="2"/>
 <path d="M560,1296 L560,1340" fill="none" stroke="#555" stroke-width="2"/>
 <path d="M155,1340 L965,1340" fill="none" stroke="#555" stroke-width="2"/>
 <path d="M155,1340 L155,1364" fill="none" stroke="#555" stroke-width="2" marker-end="url(#ah)"/>
