@@ -34,6 +34,9 @@ pub enum RingStyle {
     Stone,
     Twisted,
     Coiled,
+    Triquetra,
+    CelticWeave,
+    BraidedRing,
     BundledBangle,
     TwistedBangle,
     BeadedBangle,
@@ -42,15 +45,20 @@ pub enum RingStyle {
     StoneCuff,
     ScrollCuff,
     BeadedCuff,
+    BraidedCuff,
+    CelticCuff,
 }
 
 impl RingStyle {
-    pub const RINGS: [RingStyle; 5] = [
+    pub const RINGS: [RingStyle; 8] = [
         RingStyle::Bead,
         RingStyle::Spiral,
         RingStyle::Stone,
         RingStyle::Twisted,
         RingStyle::Coiled,
+        RingStyle::Triquetra,
+        RingStyle::CelticWeave,
+        RingStyle::BraidedRing,
     ];
     pub const BANGLES: [RingStyle; 4] = [
         RingStyle::BundledBangle,
@@ -58,18 +66,23 @@ impl RingStyle {
         RingStyle::BeadedBangle,
         RingStyle::SlidingBangle,
     ];
-    pub const CUFFS: [RingStyle; 4] = [
+    pub const CUFFS: [RingStyle; 6] = [
         RingStyle::WovenCuff,
         RingStyle::StoneCuff,
         RingStyle::ScrollCuff,
         RingStyle::BeadedCuff,
+        RingStyle::BraidedCuff,
+        RingStyle::CelticCuff,
     ];
-    pub const ALL: [RingStyle; 13] = [
+    pub const ALL: [RingStyle; 18] = [
         RingStyle::Bead,
         RingStyle::Spiral,
         RingStyle::Stone,
         RingStyle::Twisted,
         RingStyle::Coiled,
+        RingStyle::Triquetra,
+        RingStyle::CelticWeave,
+        RingStyle::BraidedRing,
         RingStyle::BundledBangle,
         RingStyle::TwistedBangle,
         RingStyle::BeadedBangle,
@@ -78,6 +91,8 @@ impl RingStyle {
         RingStyle::StoneCuff,
         RingStyle::ScrollCuff,
         RingStyle::BeadedCuff,
+        RingStyle::BraidedCuff,
+        RingStyle::CelticCuff,
     ];
     pub fn is_bangle(self) -> bool {
         RingStyle::BANGLES.contains(&self)
@@ -89,6 +104,11 @@ impl RingStyle {
     pub fn is_bracelet(self) -> bool {
         self.is_bangle() || self.is_cuff()
     }
+    /// Made by the bangle and cuff code (`bangle.rs`): the bracelets, and the
+    /// Celtic weave ring, woven flat like a cuff.
+    pub(crate) fn uses_strip(self) -> bool {
+        self.is_bracelet() || matches!(self, RingStyle::CelticWeave | RingStyle::BraidedRing)
+    }
     pub fn label(self) -> &'static str {
         match self {
             RingStyle::Bead => "Bead ring",
@@ -96,6 +116,9 @@ impl RingStyle {
             RingStyle::Stone => "Wrapped stone ring",
             RingStyle::Twisted => "Twisted band",
             RingStyle::Coiled => "Coiled band",
+            RingStyle::Triquetra => "Triquetra knot ring",
+            RingStyle::CelticWeave => "Celtic weave ring",
+            RingStyle::BraidedRing => "Braided ring",
             RingStyle::BundledBangle => "Bundled bangle",
             RingStyle::TwistedBangle => "Twisted bangle",
             RingStyle::BeadedBangle => "Beaded bangle",
@@ -104,6 +127,8 @@ impl RingStyle {
             RingStyle::StoneCuff => "Stone cuff",
             RingStyle::ScrollCuff => "Scroll-end cuff",
             RingStyle::BeadedCuff => "Beaded cuff",
+            RingStyle::BraidedCuff => "Braided cuff",
+            RingStyle::CelticCuff => "Celtic weave cuff",
         }
     }
     fn key(self) -> &'static str {
@@ -113,6 +138,9 @@ impl RingStyle {
             RingStyle::Stone => "stone",
             RingStyle::Twisted => "twisted",
             RingStyle::Coiled => "coiled",
+            RingStyle::Triquetra => "triquetra",
+            RingStyle::CelticWeave => "celtic_weave",
+            RingStyle::BraidedRing => "braided_ring",
             RingStyle::BundledBangle => "bundled_bangle",
             RingStyle::TwistedBangle => "twisted_bangle",
             RingStyle::BeadedBangle => "beaded_bangle",
@@ -121,6 +149,8 @@ impl RingStyle {
             RingStyle::StoneCuff => "stone_cuff",
             RingStyle::ScrollCuff => "scroll_cuff",
             RingStyle::BeadedCuff => "beaded_cuff",
+            RingStyle::BraidedCuff => "braided_cuff",
+            RingStyle::CelticCuff => "celtic_cuff",
         }
     }
     pub fn about(self) -> &'static str {
@@ -130,6 +160,9 @@ impl RingStyle {
             RingStyle::Stone => "A cabochon on top of the band, held by the two ends crossing over its far and near ends, then coiled round the band beside it.",
             RingStyle::Twisted => "Two wires twisted together and bent round the mandrel; the ends overlap at the top and each is coiled round the band on the other side.",
             RingStyle::Coiled => "A core of wire round the mandrel, bound all the way round with thin wire coiled tightly side by side.",
+            RingStyle::Triquetra => "A wrapped band with a trinity knot on top: one wire bent into three interlaced loops, held down by the band's ends coiled round it.",
+            RingStyle::BraidedRing => "Three strands of wire plaited over and under each other, bent round so the ends meet underneath, the join covered with a coil of thin wire.",
+            RingStyle::CelticWeave => "Two wires crossing over and under each other in a wave, their loops tucked under twisted wire edges. Woven flat, then bent round.",
             RingStyle::BundledBangle => "Several heavy wires side by side, bent round together and held with bands of thin wire coiled round them; the widest band covers the join.",
             RingStyle::TwistedBangle => "Two heavy wires twisted together and bent round the mandrel; the ends overlap at the top and each is coiled round the band on the other side.",
             RingStyle::BeadedBangle => "Beads on one heavy wire, closed at the top with a doubled hook through a wrapped loop.",
@@ -137,6 +170,8 @@ impl RingStyle {
             RingStyle::WovenCuff => "A frame wire bent back and forth into rows, with thin wire woven round each row in turn all along it, then bent to shape.",
             RingStyle::StoneCuff => "A cabochon in the middle of a bundle of wires: the outer wires go round its edge, thin wire over its ends holds it, and coils bind the bundle.",
             RingStyle::ScrollCuff => "A bundle of heavy wires bound with thin wire; at each end the wires spread apart and roll into open spirals lying flat.",
+            RingStyle::BraidedCuff => "Three strands of wires plaited over and under each other, gathered and bound with thin wire at the ends.",
+            RingStyle::CelticCuff => "Two heavy wires crossing over and under each other in a wave, their loops tucked under twisted wire edges, bound at the ends.",
             RingStyle::BeadedCuff => "A row of beads between the two sides of a long wire frame, held by thin wire through each bead and coiled along the sides.",
         }
     }
@@ -208,6 +243,13 @@ pub struct WireRing {
     pub wires: u32,
     /// Bundled bangle: how many bands of thin wire.
     pub bands: u32,
+    /// Triquetra: the knot's size across, mm.
+    pub knot_mm: f64,
+    /// Celtic weave: the band's width, mm.
+    pub weave_mm: f64,
+    /// Celtic weave: how many loops (times the wires cross in the middle);
+    /// 0 picks them to suit the width. Even on a ring.
+    pub loops: u32,
 }
 
 impl Default for WireRing {
@@ -234,6 +276,9 @@ impl Default for WireRing {
             wrist_in: 6.5,
             wires: 5,
             bands: 4,
+            knot_mm: 11.0,
+            weave_mm: 7.0,
+            loops: 0,
         }
     }
 }
@@ -377,33 +422,38 @@ impl WireRing {
         if style == was {
             return;
         }
-        if style.is_bracelet() {
-            let (gauge, coil_gauge, coil_turns, wires, bead) = match style {
-                RingStyle::BundledBangle => (16, 22, 6, 5, 8.0),
-                RingStyle::TwistedBangle => (16, 22, 5, 2, 8.0),
-                RingStyle::BeadedBangle => (16, 22, 3, 1, 8.0),
-                RingStyle::SlidingBangle => (16, 22, 3, 1, 8.0),
-                RingStyle::WovenCuff => (18, 26, 4, 4, 8.0),
-                RingStyle::StoneCuff => (18, 22, 6, 4, 8.0),
-                RingStyle::ScrollCuff => (16, 22, 6, 3, 8.0),
-                _ => (18, 24, 2, 2, 6.0),
-            };
-            self.gauge = gauge;
-            self.coil_gauge = coil_gauge;
-            self.coil_turns = coil_turns;
-            self.wires = wires;
-            self.bead_mm = bead;
-            if style == RingStyle::ScrollCuff {
-                self.spiral_mm = 8.0;
-            }
-        } else if was.is_bracelet() {
-            let d = WireRing::default();
-            self.gauge = d.gauge;
-            self.coil_gauge = d.coil_gauge;
-            self.coil_turns = d.coil_turns;
-            self.bead_mm = d.bead_mm;
-            self.spiral_mm = d.spiral_mm;
-        }
+        // (gauge, thin gauge, coil turns, wires, bead mm)
+        let (gauge, coil_gauge, coil_turns, wires, bead) = match style {
+            RingStyle::Coiled => (20, 26, 5, 5, 8.0),
+            RingStyle::Triquetra => (20, 26, 4, 5, 8.0),
+            RingStyle::CelticWeave => (20, 24, 5, 5, 8.0),
+            RingStyle::BraidedRing => (22, 26, 6, 2, 8.0),
+            RingStyle::BundledBangle => (16, 22, 6, 5, 8.0),
+            RingStyle::TwistedBangle => (16, 22, 5, 2, 8.0),
+            RingStyle::BeadedBangle => (16, 22, 3, 1, 8.0),
+            RingStyle::SlidingBangle => (16, 22, 3, 1, 8.0),
+            RingStyle::WovenCuff => (18, 26, 4, 4, 8.0),
+            RingStyle::StoneCuff => (18, 22, 6, 4, 8.0),
+            RingStyle::ScrollCuff => (16, 22, 6, 3, 8.0),
+            RingStyle::BeadedCuff => (18, 24, 2, 2, 6.0),
+            RingStyle::BraidedCuff => (20, 22, 6, 3, 8.0),
+            RingStyle::CelticCuff => (18, 22, 6, 2, 8.0),
+            _ => (20, 26, 5, 5, 8.0),
+        };
+        self.gauge = gauge;
+        self.coil_gauge = coil_gauge;
+        self.coil_turns = coil_turns;
+        self.wires = wires;
+        self.bead_mm = bead;
+        let d = WireRing::default();
+        self.spiral_mm = if style == RingStyle::ScrollCuff { 8.0 } else { d.spiral_mm };
+        self.twist_mm = match style {
+            RingStyle::CelticWeave => 2.0,
+            RingStyle::CelticCuff => 2.5,
+            _ => d.twist_mm,
+        };
+        self.weave_mm = if style == RingStyle::CelticCuff { 22.0 } else { d.weave_mm };
+        self.loops = 0;
     }
 
     /// The size in words: a ring size, or the wrist and what that makes.
@@ -434,6 +484,10 @@ impl WireRing {
             RingStyle::Bead => self.bead_mm.clamp(3.0, 14.0) / 2.0 + 0.6 + d,
             RingStyle::Stone => self.stone.width_mm.clamp(6.0, 25.0) / 2.0 + d,
             RingStyle::Spiral => 1.5 * d,
+            // The coils hold the knot down where it crosses the band.
+            RingStyle::Triquetra => {
+                (self.knot_cross() - self.coil_turns.clamp(2, 12) as f64 * 1.1 * d / 2.0).max(1.5 * d)
+            }
             _ => 0.0,
         };
         let coil_a = (top_half / r).clamp(0.05, 1.2).asin().max(0.05);
@@ -526,7 +580,12 @@ impl WireRing {
     /// Each end's coil beside the top: round the band bundle, from where the
     /// band ends outwards. (Which side: end 0 ends on the left, end 1 on the right.)
     fn side_coils(&self, g: &Geo, turns: u32) -> Vec<Vec<[f64; 3]>> {
-        let (ra, rb) = (g.d, g.half_w + g.d);
+        // Round the knot's wire as well, where it lies on the band.
+        let (ra, rb, up) = if self.style == RingStyle::Triquetra {
+            (1.5 * g.d, g.half_w + g.d, 0.5 * g.d)
+        } else {
+            (g.d, g.half_w + g.d, 0.0)
+        };
         (0..2)
             .map(|e| {
                 let sign = if e == 0 { -1.0 } else { 1.0 };
@@ -539,7 +598,7 @@ impl WireRing {
                         let f = k as f64 / n as f64;
                         let a = a0 + (a1 - a0) * f;
                         let phi = f * turns as f64 * TAU;
-                        at(sign * a, g.r + ra * phi.cos(), rb * phi.sin())
+                        at(sign * a, g.r + up + ra * phi.cos(), rb * phi.sin())
                     })
                     .collect()
             })
@@ -554,7 +613,7 @@ impl WireRing {
 
     /// The model, with the stone's mesh made already (an animation makes it once).
     pub(crate) fn scene_with(&self, p: &RingProgress, metal: Metal, stone_mesh: Option<&StoneMesh>) -> Scene3d {
-        if self.style.is_bracelet() {
+        if self.style.uses_strip() {
             return self.bracelet_scene(p, metal, stone_mesh);
         }
         let g = self.geo();
@@ -581,7 +640,7 @@ impl WireRing {
         let loose = 14.0;
 
         match self.style {
-            RingStyle::Bead | RingStyle::Spiral | RingStyle::Stone => {
+            RingStyle::Bead | RingStyle::Spiral | RingStyle::Stone | RingStyle::Triquetra => {
                 let paths = self.band_paths(&g);
                 // The wire's middle, over the top: through the bead, under the stone, or bare.
                 let mid_a = match self.style {
@@ -625,6 +684,10 @@ impl WireRing {
                         push(&mut tubes, part, d, rgb, None);
                         push(&mut tubes, t, d, rgb, None);
                     }
+                }
+                if self.style == RingStyle::Triquetra && p.top > 0.0 {
+                    let knot = self.knot_path(&g);
+                    push(&mut tubes, prefix3(&knot, ease(p.top)), d, rgb, None);
                 }
                 let ct = if self.style == RingStyle::Spiral {
                     2
@@ -705,6 +768,7 @@ impl WireRing {
             RingStyle::Bead => self.bead_mm.clamp(3.0, 14.0) * 1.1,
             RingStyle::Stone => self.stone.thick_mm.clamp(1.0, 12.0) + g.d,
             RingStyle::Spiral => 2.0 * g.d,
+            RingStyle::Triquetra => 3.0 * g.d,
             _ => g.d,
         };
         let reach = g.r + top + 2.0;
@@ -805,6 +869,48 @@ impl WireRing {
             }
         }
         tubes
+    }
+
+    /// The trinity knot: one wire in three interlaced loops (the trefoil),
+    /// each crossing over, then under. In the knot's own plane: across the
+    /// finger, along it, and up and down at the crossings.
+    fn knot_flat(&self, n: usize) -> Vec<(f64, f64, f64)> {
+        let rk = self.knot_mm.clamp(8.0, 22.0) / 2.0;
+        (0..=n)
+            .map(|i| {
+                let t = TAU * i as f64 / n as f64;
+                (
+                    rk * (t.sin() + 2.0 * (2.0 * t).sin()) / 3.0,
+                    rk * (t.cos() - 2.0 * (2.0 * t).cos()) / 3.0,
+                    (3.0 * t).sin(),
+                )
+            })
+            .collect()
+    }
+
+    /// How far from the top, round the band, the knot's wire crosses the
+    /// band's middle line farthest out: where the coils hold it.
+    fn knot_cross(&self) -> f64 {
+        let k = self.knot_flat(720);
+        k.windows(2)
+            .filter(|w| w[0].1 * w[1].1 <= 0.0)
+            .map(|w| ((w[0].0 + w[1].0) / 2.0).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// The knot lying on top of the band, curved round it.
+    fn knot_path(&self, g: &Geo) -> Vec<[f64; 3]> {
+        let base = g.r + g.d;
+        self.knot_flat(480)
+            .into_iter()
+            .map(|(u, v, h)| at(u / base, base + 0.5 * g.d * h, v))
+            .collect()
+    }
+
+    /// The knot's wire, mm (to cut).
+    fn knot_len(&self) -> f64 {
+        let k = self.knot_flat(480);
+        k.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>() + 12.0
     }
 
     /// The stone's mesh, made once (wrapped stone ring, stone cuff).
@@ -935,6 +1041,10 @@ impl WireRing {
                 let per_end = n * round + bar + ct * coil_round(d * 1.5, g.half_w + d * 1.5) + hold;
                 (2.0 * per_end, 0.0)
             }
+            RingStyle::Triquetra => {
+                let per_end = n * round + ct * coil_round(d * 1.6, g.half_w + d * 1.6) + hold;
+                (2.0 * per_end + self.knot_len(), 0.0)
+            }
             RingStyle::Twisted => {
                 let each = (round + 0.5 * g.r + ct * coil_round(d * 1.6, d * 1.6)) * 1.1 + hold;
                 (2.0 * each, 0.0)
@@ -952,7 +1062,7 @@ impl WireRing {
 
     /// What to buy, cut and do; one step per part of Show Me How.
     pub fn report(&self, metal: Metal) -> WireReport {
-        if self.style.is_bracelet() {
+        if self.style.uses_strip() {
             return self.bracelet_report(metal);
         }
         let mut r = WireReport::default();
@@ -1013,7 +1123,20 @@ impl WireRing {
             )),
             _ => {}
         }
+        if self.style == RingStyle::Triquetra {
+            let k = self.knot_len();
+            r.cut_list.push(format!(
+                "Cut 1 x {:.2} in ({:.0} mm) of {} ga for the knot",
+                k / 25.4,
+                k,
+                self.gauge
+            ));
+        }
         r.cut_list.push(match self.style {
+            RingStyle::Triquetra => {
+                let b = band - self.knot_len();
+                format!("Cut 1 x {:.2} in ({:.0} mm) of {} ga for the band", b / 25.4, b, self.gauge)
+            }
             RingStyle::Twisted => format!(
                 "Cut 2 x {:.2} in ({:.0} mm) of {} ga",
                 band / 50.8,
@@ -1047,7 +1170,7 @@ impl WireRing {
 
     /// Show Me How's steps: how long each lasts, and its words.
     pub fn stages(&self) -> Vec<(f64, &'static str)> {
-        if self.style.is_bracelet() {
+        if self.style.uses_strip() {
             return self.bracelet_stages().into_iter().map(|(s, t, _)| (s, t)).collect();
         }
         let cut = (2.5, "Cut the wire as in the cut list and straighten it.");
@@ -1088,6 +1211,13 @@ impl WireRing {
                 (1.5, "The join sits at the top of the ring."),
                 done,
             ],
+            RingStyle::Triquetra => vec![
+                (2.5, "Cut the band wire and the knot wire as in the cut list and straighten them."),
+                (6.0, "Hold the middle of the band wire on top of the mandrel at size {size}. Take one end round one way and the other end round the other way, {n} times each, side by side."),
+                (7.0, "Bend the knot wire into a trinity knot with round-nose pliers: three loops, each crossing over the next wire and then under the one after. Join its ends under a crossing, and curve it to fit the band."),
+                (6.0, "Lay the knot on top of the ring. Coil each end of the band {ct} times round the band and the knot's wire, where the knot crosses the band, so it's held down. Trim the ends on the inside and press them in."),
+                done,
+            ],
             RingStyle::Coiled => vec![
                 cut,
                 (6.0, "Bend the thick wire round the mandrel at size {size}, {n} times, side by side, the ends meeting at the top."),
@@ -1114,7 +1244,7 @@ impl WireRing {
 
     /// Show Me How at time `t`: the progress and which step.
     pub fn progress(&self, t: f64) -> (RingProgress, usize) {
-        if self.style.is_bracelet() {
+        if self.style.uses_strip() {
             return self.bracelet_progress(t);
         }
         let mut p = RingProgress {
@@ -1153,6 +1283,9 @@ impl WireRing {
                 (RingStyle::Twisted, 1) => p.twist = u,
                 (RingStyle::Twisted, 2) => p.band = u,
                 (RingStyle::Twisted, 3) => p.coils = u,
+                (RingStyle::Triquetra, 1) => p.band = u,
+                (RingStyle::Triquetra, 2) => p.top = u,
+                (RingStyle::Triquetra, 3) => p.coils = u,
                 (RingStyle::Coiled, 1) => p.band = u,
                 (RingStyle::Coiled, 3) => p.coils = u,
                 _ => {}
@@ -1184,8 +1317,9 @@ impl WireRing {
     pub fn write(&self) -> String {
         format!(
             "[Ring]\n\
-             ; bead, spiral, stone, twisted, coiled, bundled_bangle, twisted_bangle,\n\
-             ; beaded_bangle, sliding_bangle, woven_cuff, stone_cuff, scroll_cuff or beaded_cuff\n\
+             ; bead, spiral, stone, twisted, coiled, triquetra, celtic_weave, braided_ring, bundled_bangle,\n\
+             ; twisted_bangle, beaded_bangle, sliding_bangle, woven_cuff, stone_cuff,\n\
+             ; scroll_cuff, beaded_cuff, braided_cuff or celtic_cuff\n\
              style = {}\n\
              ; US ring size\n\
              size = {}\n\
@@ -1194,7 +1328,11 @@ impl WireRing {
              ; the stone (wrapped stone ring)\n\
              stone_shape = {}\nstone_width = {}\nstone_height = {}\nstone_thick = {}\nstone_look = {}\nstone_seed = {}\n\
              ; bangles and cuffs: wrist (inches), heavy wires side by side, bands of thin wire\n\
-             wrist = {}\nwires = {}\nbands = {}\n",
+             wrist = {}\nwires = {}\nbands = {}\n\
+             ; triquetra knot size and Celtic weave width, mm\n\
+             knot_mm = {}\nweave_mm = {}\n\
+             ; Celtic weave loops (0: to suit the width)\n\
+             loops = {}\n",
             self.style.key(),
             fmt_size(self.size),
             self.gauge,
@@ -1213,7 +1351,10 @@ impl WireRing {
             self.stone.seed,
             self.wrist_in,
             self.wires,
-            self.bands
+            self.bands,
+            self.knot_mm,
+            self.weave_mm,
+            self.loops
         )
     }
 
@@ -1246,6 +1387,9 @@ impl WireRing {
             "wrist" => self.wrist_in = (num(self.wrist_in) * 8.0).round().clamp(40.0, 72.0) / 8.0,
             "wires" => self.wires = int(self.wires).clamp(1, 7),
             "bands" => self.bands = int(self.bands).clamp(2, 8),
+            "knot_mm" => self.knot_mm = num(self.knot_mm).clamp(8.0, 22.0),
+            "weave_mm" => self.weave_mm = num(self.weave_mm).clamp(4.0, 40.0),
+            "loops" => self.loops = int(self.loops).min(60),
             _ => {}
         }
     }

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["beads-core", "beads-app"]
 
 [workspace.package]
-version = "0.31.1"
+version = "0.32.3"
 edition = "2021"
 license = "MIT"   # see LICENSE; change both if you pick a different open-source license
 authors = ["David Bunch"]

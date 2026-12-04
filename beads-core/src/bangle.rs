@@ -108,7 +108,9 @@ impl Line {
                 s += (a * tm.cos()).hypot(b * tm.sin()) * dt;
                 t += dt;
             }
-            heads.push((b * t.sin()).atan2(a * t.cos()));
+            // (Never past the bottom, where the direction would flip from +π to -π.)
+            let tt = t.min(PI - 1e-9);
+            heads.push((b * tt.sin()).atan2(a * tt.cos()));
         }
         let n = 2 * mid + 1;
         let mut pts = vec![[0.0, 0.0]; n];
@@ -281,7 +283,9 @@ impl WireRing {
             RingStyle::WovenCuff => self.wires.clamp(3, 6),
             RingStyle::StoneCuff => self.wires.clamp(3, 5),
             RingStyle::ScrollCuff => self.wires.clamp(2, 5),
-            RingStyle::TwistedBangle | RingStyle::BeadedCuff => 2,
+            RingStyle::BraidedCuff => self.wires.clamp(1, 4),
+            RingStyle::BraidedRing => self.wires.clamp(1, 3),
+            RingStyle::TwistedBangle | RingStyle::BeadedCuff | RingStyle::CelticWeave | RingStyle::CelticCuff => 2,
             _ => 1,
         }) as usize
     }
@@ -347,6 +351,110 @@ impl WireRing {
         (ro, ri, pitch, ((ro - ri) / pitch).max(1.0))
     }
 
+    /// How far each twisted edge of a Celtic weave is from its middle.
+    fn celtic_half_width(&self) -> f64 {
+        let (d, dt) = (self.d(), gauge_mm(self.coil_gauge));
+        (self.weave_mm.clamp(4.0, 40.0) / 2.0 - dt).max(1.5 * d)
+    }
+
+    /// How many loops a Celtic weave `len` long has: as set, or each loop a
+    /// little longer than the weave is wide (a ring's a bit longer still,
+    /// so they don't crowd round the finger). Round a ring, an even number,
+    /// so each wire meets itself.
+    fn loops_for(&self, len: f64, closed: bool) -> u32 {
+        let wr = self.celtic_half_width();
+        let n = if self.loops > 0 {
+            self.loops as f64
+        } else {
+            (len / (2.0 * wr * if closed { 1.4 } else { 1.1 })).round()
+        };
+        if closed {
+            ((n / 2.0).round() * 2.0).max(4.0) as u32
+        } else {
+            n.max(2.0) as u32
+        }
+    }
+
+    /// How many loops this Celtic weave ring or cuff has (as set, or as picked
+    /// to suit its width).
+    pub fn celtic_loops(&self) -> u32 {
+        if self.style == RingStyle::CelticWeave {
+            self.loops_for(self.inside_mm() * PI, true)
+        } else {
+            let (_, _, len, _) = self.cuff_size();
+            self.loops_for(len - 2.0, false)
+        }
+    }
+
+    /// An open Celtic weave from `s0` to `s1` along the piece: the two wave
+    /// wires, and the four strands of its two twisted edges, as (along,
+    /// across, up). The waves cross over and under each other in turn, and
+    /// each loop's tip tucks under an edge. `closed` (round a ring): the
+    /// waves join up where the ends meet. `twist`: how far the edges are
+    /// twisted (Show Me How), 0-1.
+    #[allow(clippy::type_complexity)]
+    fn celtic_paths(&self, s0: f64, s1: f64, closed: bool, twist: f64) -> (Vec<Vec<(f64, f64, f64)>>, Vec<Vec<(f64, f64, f64)>>) {
+        let (d, dt) = (self.d(), gauge_mm(self.coil_gauge));
+        let wr = self.celtic_half_width();
+        let len = s1 - s0;
+        let k = PI * self.loops_for(len, closed) as f64 / len;
+        let c = 0.5 * d;
+        let m = (len / 0.25).ceil() as usize;
+        let along = |i: usize| s0 + len * i as f64 / m as f64;
+        // A cuff's weave is gathered in towards its ends, where it's bound.
+        let narrow = |s: f64| {
+            if closed {
+                1.0
+            } else {
+                0.15 + 0.85 * ease(((s - s0).min(s1 - s) - 2.0) / 16.0)
+            }
+        };
+        // The edges are raised a wire's thickness, so the loops can pass under them.
+        let hr = d + dt;
+        // Each loop's tip goes out over an edge, round it and back under it.
+        // The wave reaches just past the edge; out there it keeps a wire's
+        // width from the edge's middle, on top going out and underneath
+        // coming back, so it's half a turn round the edge.
+        let over = dt + d / 2.0;
+        let waves = [1.0, -1.0]
+            .into_iter()
+            .map(|sg| {
+                (0..=m)
+                    .map(|i| {
+                        let s = along(i);
+                        let x = k * (s - s0);
+                        let edge = wr * narrow(s);
+                        let w = sg * (edge + over) * x.sin();
+                        let base = d / 2.0 + c * (1.0 + sg * x.cos());
+                        // Going out towards the edge (+1) or coming back (-1).
+                        let going_out = if x.sin() * x.cos() >= 0.0 { 1.0 } else { -1.0 };
+                        let past = (w.abs() - edge).clamp(0.0, over);
+                        let round = (over * over - past * past).max(0.0).sqrt();
+                        let wrap = hr + going_out * round;
+                        let near = ease((w.abs() - (edge - 2.5 * over)) / (2.5 * over));
+                        (s, w, base + (wrap - base) * near)
+                    })
+                    .collect()
+            })
+            .collect();
+        let tw = self.twist_mm.clamp(1.5, 8.0);
+        let mut rails = Vec::new();
+        for side in [1.0, -1.0] {
+            for j in 0..2 {
+                rails.push(
+                    (0..=m)
+                        .map(|i| {
+                            let s = along(i);
+                            let ph = TAU * (s - s0) / tw * twist.clamp(0.0, 1.0) + j as f64 * PI;
+                            (s, side * wr * narrow(s) + dt / 2.0 * ph.cos(), hr + dt / 2.0 * ph.sin())
+                        })
+                        .collect(),
+                );
+            }
+        }
+        (waves, rails)
+    }
+
     /// The bangle or cuff at `p`, in `metal`.
     pub(crate) fn bracelet_scene(&self, p: &RingProgress, metal: Metal, stone_mesh: Option<&StoneMesh>) -> Scene3d {
         let d = self.d();
@@ -368,10 +476,18 @@ impl WireRing {
         let ct = self.ct() as f64;
         let bead_rgb = PRESETS.get(self.look).unwrap_or(&PRESETS[0]).colour;
         let cuff = self.style.is_cuff();
-        let (a_in, b_in, len, _) = self.cuff_size();
+        // The Celtic weave ring: woven flat, then bent right round a ring mandrel.
+        let ringy = matches!(self.style, RingStyle::CelticWeave | RingStyle::BraidedRing);
+        let (a_in, b_in, len, _) = if ringy {
+            let rr = self.inside_mm() / 2.0;
+            (rr, rr, TAU * rr, 0.0)
+        } else {
+            self.cuff_size()
+        };
         let half = len / 2.0;
-        let r_in = self.bangle_inside_mm() / 2.0;
-        let shape = if cuff {
+        let r_in = if ringy { a_in } else { self.bangle_inside_mm() / 2.0 };
+        let flat_made = cuff || ringy;
+        let shape = if flat_made {
             Shape::Oval(Line::new(a_in, b_in, half + 2.0, p.bend.clamp(0.0, 1.0)))
         } else {
             Shape::Round(r_in)
@@ -835,11 +951,123 @@ impl WireRing {
                     }
                 }
             }
+            RingStyle::CelticWeave | RingStyle::CelticCuff => {
+                // The weave runs right round a ring; a cuff's stops short of its
+                // ends, where it's bound.
+                let (s0, s1) = if ringy { (-half, half) } else { (-(half - 1.0), half - 1.0) };
+                let (waves, rails) = self.celtic_paths(s0, s1, self.style == RingStyle::CelticWeave, p.twist);
+                let dt = gauge_mm(self.coil_gauge);
+                top_extra = 1.5 * d + 2.0 * dt;
+                for r in &rails {
+                    let pts: Vec<[f64; 3]> = r.iter().map(|&(s, w, h)| shape.at(s, w, h)).collect();
+                    push(&mut tubes, pts, dt);
+                }
+                for wv in &waves {
+                    let pts: Vec<[f64; 3]> = wv.iter().map(|&(s, w, h)| shape.at(s, w, h)).collect();
+                    push(&mut tubes, prefix3(&pts, p.coils), d);
+                }
+                if self.style == RingStyle::CelticCuff && p.top > 0.0 {
+                    let l = ct * 1.1 * dc;
+                    let wr = self.celtic_half_width() * (0.15 + 0.85 * ease((l + 1.0 - 2.0) / 16.0));
+                    for (j, sc) in [-(half - 2.0 - l / 2.0), half - 2.0 - l / 2.0].into_iter().enumerate() {
+                        let prog = (p.top * 2.0 - j as f64).clamp(0.0, 1.0);
+                        if prog > 0.0 {
+                            let hr = 1.5 * d + dt;
+                            let pts = coil_strip(
+                                &shape,
+                                sc - l / 2.0,
+                                sc + l / 2.0,
+                                0.0,
+                                (hr + d / 2.0) / 2.0 + dt / 2.0,
+                                (hr + dt) / 2.0 + dc / 2.0,
+                                wr + dt + dc / 2.0,
+                                dc,
+                            );
+                            push(&mut tubes, prefix3(&pts, prog), dc);
+                        }
+                    }
+                }
+            }
+            RingStyle::BraidedCuff | RingStyle::BraidedRing => {
+                let m = self.n_wires();
+                let rw = (m as f64 - 1.0) * LANE * d;
+                let amp = (rw + d) * 1.15;
+                let bb = 0.65 * d;
+                // Round a ring, each strand must come back to meet itself.
+                let k = if ringy {
+                    TAU * (0.85 / amp * len / TAU).round().max(1.0) / len
+                } else {
+                    0.85 / amp
+                };
+                let h0 = d / 2.0 + bb;
+                // A cuff's strands are gathered together at the ends, under the bands.
+                let gather = |s: f64| {
+                    if ringy {
+                        1.0
+                    } else {
+                        0.25 + 0.75 * ease((half - 4.0 - s.abs()) / 12.0)
+                    }
+                };
+                top_extra = h0 + bb + d;
+                let steps = (len / 0.3).ceil() as usize;
+                let u = ease(p.band);
+                for i in 0..3 {
+                    for j in 0..m {
+                        let o = (j as f64 - (m as f64 - 1.0) / 2.0) * LANE * d;
+                        let pts: Vec<[f64; 3]> = (0..=steps)
+                            .map(|q| {
+                                let s = -half + len * q as f64 / steps as f64;
+                                let a = amp * gather(s);
+                                let ph = k * s + TAU * i as f64 / 3.0;
+                                let (w, dw) = (a * ph.sin(), a * k * ph.cos());
+                                let nn = (1.0 + dw * dw).sqrt();
+                                shape.at(s - o * dw / nn, w + o / nn, h0 + bb * (2.0 * ph).sin())
+                            })
+                            .collect();
+                        push(&mut tubes, prefix3(&pts, u), d);
+                    }
+                }
+                if ringy && p.coils > 0.0 {
+                    // One band over the join underneath, half each side of it.
+                    let l = ct * 1.1 * dc;
+                    let (ra, rb) = (bb + d / 2.0 + dc / 2.0, amp + (rw + d) / 2.0 + dc / 2.0);
+                    let mut band = coil_strip(&shape, half - l / 2.0, half, 0.0, h0, ra, rb, dc);
+                    let rest = coil_strip(&shape, -half, -half + l / 2.0, 0.0, h0, ra, rb, dc);
+                    // (Each half starts on top, where the other stops.)
+                    let n1 = band.len();
+                    let total = n1 + rest.len();
+                    let shown = ((total as f64) * p.coils).round() as usize;
+                    band.truncate(shown.min(n1));
+                    push(&mut tubes, band, dc);
+                    if shown > n1 {
+                        push(&mut tubes, rest.into_iter().take(shown - n1).collect(), dc);
+                    }
+                }
+                if !ringy && p.coils > 0.0 {
+                    let l = ct * 1.1 * dc;
+                    for (j, sc) in [-(half - 2.5 - l / 2.0), half - 2.5 - l / 2.0].into_iter().enumerate() {
+                        let prog = (p.coils * 2.0 - j as f64).clamp(0.0, 1.0);
+                        if prog > 0.0 {
+                            let pts = coil_strip(
+                                &shape,
+                                sc - l / 2.0,
+                                sc + l / 2.0,
+                                0.0,
+                                h0,
+                                bb + d / 2.0 + dc / 2.0,
+                                amp * gather(sc) + (rw + d) / 2.0 + dc / 2.0,
+                                dc,
+                            );
+                            push(&mut tubes, prefix3(&pts, prog), dc);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
 
         if p.mandrel {
-            if cuff {
+            if flat_made {
                 add_mandrel(&mut stone, a_in - 0.1, b_in - 0.1, MANDREL_HALF);
             } else {
                 add_mandrel(&mut stone, r_in - 0.1, r_in - 0.1, MANDREL_HALF);
@@ -847,7 +1075,7 @@ impl WireRing {
         }
         // How far it reaches (an animation keeps one size; a cuff's is
         // bigger while it's flat).
-        let reach = if cuff {
+        let reach = if flat_made {
             let bent = (a_in.max(b_in + top_extra) + 6.0).max(a_in.hypot(MANDREL_HALF) + 3.0);
             // Show Me How looks at the flat strip from one side, which makes it
             // look shorter (the animation's view turns it 0.55 rad).
@@ -945,6 +1173,32 @@ impl WireRing {
                 let thin = nb as f64 * 2.0 * w2 + along / (1.1 * dc) * TAU * rr + 80.0;
                 (frame, 1, thin)
             }
+            RingStyle::CelticWeave | RingStyle::CelticCuff | RingStyle::BraidedCuff | RingStyle::BraidedRing => {
+                // Measured from the finished piece.
+                let sc = self.bracelet_scene(&RingProgress::done(), Metal::Copper, None);
+                let (mut heavy, mut thin) = (0.0, 0.0);
+                for t in &sc.tubes {
+                    if (t.d - d).abs() < 1e-9 {
+                        heavy += len3(&t.pts);
+                    } else {
+                        thin += len3(&t.pts);
+                    }
+                }
+                let pieces = if matches!(self.style, RingStyle::BraidedCuff | RingStyle::BraidedRing) {
+                    3 * n
+                } else {
+                    2
+                };
+                // Something to hold, each piece and each strand of the edges.
+                heavy += pieces as f64 * 20.0;
+                thin += match self.style {
+                    RingStyle::CelticWeave => 4.0 * 15.0,
+                    RingStyle::CelticCuff => 4.0 * 15.0 + 2.0 * 30.0,
+                    RingStyle::BraidedRing => 30.0,
+                    _ => 2.0 * 30.0,
+                };
+                (heavy, pieces, thin)
+            }
             _ => (0.0, 1, 0.0),
         }
     }
@@ -966,7 +1220,7 @@ impl WireRing {
             let s = format!("{v:.1}");
             s.trim_end_matches(".0").to_string()
         };
-        r.summary.push(format!("{}: {}", self.style.label(), self.bracelet_size_text()));
+        r.summary.push(format!("{}: {}", self.style.label(), self.size_text()));
         r.summary.push(format!(
             "Wire: {:.1} in of {} ga round (half hard){}, {}",
             heavy / 25.4,
@@ -979,6 +1233,7 @@ impl WireRing {
             metal.in_text()
         ));
         r.summary.push(match self.style {
+            RingStyle::CelticWeave | RingStyle::BraidedRing => "A woven band is wider than a plain one, so it fits tighter: for a comfortable fit, make it a quarter to a half size bigger. You need a ring mandrel.".into(),
             RingStyle::SlidingBangle => "It slides open to go over the hand, and closes smaller on the wrist. You need a bangle mandrel (or a round jar the right size).".into(),
             s if s.is_bangle() => format!(
                 "A bangle has to go over the hand: fold your thumb in and measure round your hand at the knuckles. This one is {:.0} mm ({:.1} in) round inside; if your hand is bigger, pick a bigger wrist size. You need a bangle mandrel (or a round jar the right size).",
@@ -1041,6 +1296,9 @@ impl WireRing {
         for (_, text, _) in self.bracelet_stages() {
             let t = text
                 .replace("{n}", &self.n_wires().to_string())
+                .replace("{size}", &fmt_size(self.size))
+                .replace("{width}", &format!("{} mm", mm(self.weave_mm)))
+                .replace("{loops}", &self.celtic_loops().to_string())
                 .replace("{ct2}", &(self.ct() + 4).to_string())
                 .replace("{ct}", &self.ct().min(if self.style.is_bangle() && self.style != RingStyle::BundledBangle && self.style != RingStyle::TwistedBangle { 8 } else { 12 }).to_string())
                 .replace("{more}", &(self.bands.clamp(2, 8) - 1).to_string())
@@ -1134,6 +1392,38 @@ impl WireRing {
                 (6.0, "Bend the cuff round the oval bracelet mandrel, the beads on the outside.", Part::Bend),
                 cuff_done,
             ],
+            RingStyle::CelticWeave => vec![
+                (2.5, "Cut the two weaving wires and the four thin edge wires as in the cut list, and straighten them.", Part::Cut),
+                (5.0, "Twist the thin wires together in pairs, about one twist every {tw} mm, to make the two edges. Tape them side by side, {width} apart.", Part::Twist),
+                (10.0, "Weave the two heavy wires between the edges in waves, making {loops} loops: they cross in the middle, one over and then under the other in turn, and each loop's tip goes out over an edge, round it and back underneath. Keep the loops even.", Part::Coils),
+                (6.0, "Bend the woven strip round the ring mandrel at size {size}, so its ends meet underneath.", Part::Bend),
+                (4.0, "Twist each wire's two ends together underneath, trim them short and tuck them in.", Part::Pause),
+                (5.0, "Slide it off the mandrel and press any ends flat. Put it back and tap it gently with a rawhide or nylon mallet to make it round.", Part::Done),
+            ],
+            RingStyle::CelticCuff => vec![
+                (2.5, "Cut the two heavy weaving wires and the four thin edge wires as in the cut list, and straighten them.", Part::Cut),
+                (5.0, "Twist the thin wires together in pairs, about one twist every {tw} mm, to make the two edges. Tape them side by side, {width} apart.", Part::Twist),
+                (12.0, "Weave the two heavy wires between the edges in waves, making {loops} loops: they cross in the middle, one over and then under the other in turn, and each loop's tip goes out over an edge, round it and back underneath. Keep the loops even.", Part::Coils),
+                (6.0, "Coil thin wire {ct} times round everything near each end, to hold the weave. Trim the ends.", Part::Top),
+                (6.0, "Bend the cuff round the oval bracelet mandrel, the middle on top.", Part::Bend),
+                cuff_done,
+            ],
+            RingStyle::BraidedRing => vec![
+                (2.5, "Cut {n} wires for each of the three strands (3 x {n}) as in the cut list, and straighten them.", Part::Cut),
+                (2.0, "Tape the three strands together at one end, each strand's {n} wires side by side.", Part::Pause),
+                (10.0, "Plait the strands: take the left one over the middle, then the right one over the new middle, and repeat, keeping each strand flat, until the plait goes right round the mandrel at size {size}.", Part::Band),
+                (6.0, "Bend the plait round the ring mandrel at size {size}, so its ends meet underneath. Trim each wire to meet the start of the same strand.", Part::Bend),
+                (5.0, "Coil thin wire {ct} times round the join to cover the ends. Trim the thin wire on the inside and press its ends in.", Part::Coils),
+                (5.0, "Slide it off the mandrel and press any ends flat. Put it back and tap it gently with a rawhide or nylon mallet to make it round.", Part::Done),
+            ],
+            RingStyle::BraidedCuff => vec![
+                (2.5, "Cut {n} wires for each of the three strands (3 x {n}) as in the cut list, and straighten them.", Part::Cut),
+                (2.0, "Tape the three strands together at one end, each strand's {n} wires side by side.", Part::Pause),
+                (12.0, "Plait the strands: take the left one over the middle, then the right one over the new middle, and repeat, keeping each strand flat and the plait even.", Part::Band),
+                (6.0, "Coil thin wire {ct} times round all the strands near each end, gathering them in, and trim the ends.", Part::Coils),
+                (6.0, "Bend the cuff round the oval bracelet mandrel, the middle on top.", Part::Bend),
+                cuff_done,
+            ],
             _ => vec![],
         }
     }
@@ -1143,16 +1433,20 @@ impl WireRing {
         let mut p = RingProgress {
             mandrel: true,
             fixed: true,
-            twist: if self.style == RingStyle::TwistedBangle {
-                0.0
-            } else {
-                1.0
-            },
             band: 0.0,
             top: 0.0,
             coils: 0.0,
             spiral: 0.0,
-            bend: if self.style.is_cuff() { 0.0 } else { 1.0 },
+            bend: if self.style.is_cuff() || matches!(self.style, RingStyle::CelticWeave | RingStyle::BraidedRing) {
+                0.0
+            } else {
+                1.0
+            },
+            twist: if matches!(self.style, RingStyle::TwistedBangle | RingStyle::CelticWeave | RingStyle::CelticCuff) {
+                0.0
+            } else {
+                1.0
+            },
             more: 0.0,
         };
         let mut start = 0.0;
@@ -1200,6 +1494,34 @@ mod tests {
         // Back to a ring: ring wire again.
         r.set_style(RingStyle::Bead);
         assert_eq!(r.gauge, 20);
+    }
+
+    #[test]
+    fn celtic_loops_as_set() {
+        let mut r = WireRing::default();
+        r.set_style(RingStyle::CelticWeave);
+        let auto = r.celtic_loops();
+        assert!(auto >= 4 && auto % 2 == 0, "{auto}");
+        r.loops = 10;
+        assert_eq!(r.celtic_loops(), 10);
+        // A ring's loops are even, so each wire meets itself.
+        r.loops = 7;
+        assert_eq!(r.celtic_loops() % 2, 0);
+        assert!(r.report(Metal::Copper).steps.iter().any(|t| t.contains(&format!("{} loops", r.celtic_loops()))));
+        r.set_style(RingStyle::CelticCuff);
+        assert_eq!(r.loops, 0);
+        r.loops = 9;
+        assert_eq!(r.celtic_loops(), 9);
+        // The wires cross in the middle once per loop.
+        let s = r.finished(Metal::Copper);
+        let wave = s.tubes.iter().find(|t| (t.d - r.d()).abs() < 1e-9).unwrap();
+        let crossings = wave
+            .pts
+            .windows(2)
+            .filter(|w| w[0][2] * w[1][2] < 0.0 && w[0][2].abs().min(w[1][2].abs()) < 0.5 && w[0][2].abs().max(w[1][2].abs()) > 1e-6)
+            .filter(|w| w[0][2].abs() > 1e-6 && w[1][2].abs() > 1e-6)
+            .count();
+        assert_eq!(crossings, 8, "the ends are in the middle, so 9 loops cross 8 times between");
     }
 
     #[test]

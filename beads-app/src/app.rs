@@ -6487,7 +6487,7 @@ impl BeadApp {
                                     .response
                                     .on_hover_text(tip);
                                 ui.end_row();
-                                if matches!(r.style, RingStyle::Bead | RingStyle::Spiral | RingStyle::Stone | RingStyle::Coiled) {
+                                if matches!(r.style, RingStyle::Bead | RingStyle::Spiral | RingStyle::Stone | RingStyle::Coiled | RingStyle::Triquetra) {
                                     ui.label("Band:");
                                     let what = if r.style == RingStyle::Coiled { " turns" } else { " turns each way" };
                                     num_pick_u(ui, "pick_r_turns_18", &mut r.turns, &[1, 2, 3], (1, 3), what)
@@ -6499,6 +6499,8 @@ impl BeadApp {
                                     RingStyle::WovenCuff => Some((&[3u32, 4, 5, 6][..], (3, 6), "Rows of the frame wire, side by side")),
                                     RingStyle::StoneCuff => Some((&[3u32, 4, 5][..], (3, 5), "Frame wires side by side: the outer two go round the stone")),
                                     RingStyle::ScrollCuff => Some((&[2u32, 3, 4, 5][..], (2, 5), "Heavy wires side by side, each ending in a spiral")),
+                                    RingStyle::BraidedCuff => Some((&[1u32, 2, 3, 4][..], (1, 4), "Wires side by side in each of the three strands")),
+                                    RingStyle::BraidedRing => Some((&[1u32, 2, 3][..], (1, 3), "Wires side by side in each of the three strands")),
                                     _ => None,
                                 };
                                 if let Some((list, range, tip)) = wires {
@@ -6514,12 +6516,18 @@ impl BeadApp {
                                     ui.end_row();
                                 }
                                 let coils = match r.style {
+                                    RingStyle::BraidedRing => Some((&[4u32, 5, 6, 8][..], (2, 12), " turns", "Turns of thin wire round the join underneath")),
+                                    RingStyle::Triquetra => Some((&[3u32, 4, 5, 6][..], (2, 12), " turns each", "Turns of each end round the band and the knot's wire, holding the knot down")),
                                     RingStyle::Bead | RingStyle::Stone | RingStyle::Twisted | RingStyle::TwistedBangle => {
                                         Some((&[3u32, 4, 5, 6, 8, 10][..], (2, 12), " turns each", "Turns of each end round the band, beside the top"))
                                     }
                                     RingStyle::BeadedBangle => Some((&[2u32, 3, 4, 5, 6][..], (2, 8), " turns", "Turns of each end round the wire, by the loop and the hook")),
                                     RingStyle::SlidingBangle => Some((&[2u32, 3, 4, 5, 6][..], (2, 8), " turns each", "Turns of each end round the other wire")),
-                                    RingStyle::BundledBangle | RingStyle::StoneCuff | RingStyle::ScrollCuff => {
+                                    RingStyle::BundledBangle
+                                    | RingStyle::StoneCuff
+                                    | RingStyle::ScrollCuff
+                                    | RingStyle::BraidedCuff
+                                    | RingStyle::CelticCuff => {
                                         Some((&[4u32, 5, 6, 8, 10, 12][..], (2, 12), " turns", "Turns of thin wire in each band"))
                                     }
                                     _ => None,
@@ -6538,8 +6546,17 @@ impl BeadApp {
                                         | RingStyle::StoneCuff
                                         | RingStyle::ScrollCuff
                                         | RingStyle::BeadedCuff
+                                        | RingStyle::BraidedCuff
+                                        | RingStyle::BraidedRing
+                                        | RingStyle::CelticWeave
+                                        | RingStyle::CelticCuff
                                 ) {
-                                    ui.label(if r.style == RingStyle::WovenCuff { "Weaving wire:" } else { "Thin wire:" });
+                                    let celtic = matches!(r.style, RingStyle::CelticWeave | RingStyle::CelticCuff);
+                                    ui.label(match r.style {
+                                        RingStyle::WovenCuff => "Weaving wire:",
+                                        _ if celtic => "Edge wire:",
+                                        _ => "Thin wire:",
+                                    });
                                     let list: &[u32] = if r.style == RingStyle::Coiled { &[24, 26, 28, 30] } else { &[20, 22, 24, 26, 28] };
                                     egui::ComboBox::from_id_salt("ring_coil_gauge")
                                         .selected_text(format!("{} ga", r.coil_gauge))
@@ -6549,7 +6566,11 @@ impl BeadApp {
                                             }
                                         })
                                         .response
-                                        .on_hover_text("The thin wire (dead soft)");
+                                        .on_hover_text(if celtic {
+                                            "The thin wire (dead soft): twisted in pairs for the two edges, and for the bands at a cuff's ends"
+                                        } else {
+                                            "The thin wire (dead soft)"
+                                        });
                                     ui.end_row();
                                 }
                                 match r.style {
@@ -6583,7 +6604,7 @@ impl BeadApp {
                                         num_pick(ui, "pick_r_spiral_mm_21", &mut r.spiral_mm, &[5.0, 6.0, 7.0, 8.0, 10.0, 12.0], 1.0, (4.0, 14.0), 0, "", " mm across");
                                         ui.end_row();
                                     }
-                                    RingStyle::Twisted | RingStyle::TwistedBangle => {
+                                    RingStyle::Twisted | RingStyle::TwistedBangle | RingStyle::CelticWeave | RingStyle::CelticCuff => {
                                         ui.label("Twist:");
                                         num_pick(ui, "pick_r_twist_mm_22", &mut r.twist_mm, &[2.0, 2.5, 3.0, 4.0, 5.0], 0.5, (1.5, 8.0), 1, "one every ", " mm");
                                         ui.end_row();
@@ -6622,6 +6643,53 @@ impl BeadApp {
                                         ui.end_row();
                                     }
                                     _ => {}
+                                }
+                                if r.style == RingStyle::Triquetra {
+                                    ui.label("Knot:");
+                                    num_pick(ui, "pick_r_knot_mm_29", &mut r.knot_mm, &[9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 16.0], 1.0, (8.0, 22.0), 0, "", " mm across")
+                                        .on_hover_text("The trinity knot's size; it's wider than the band and lies across the finger");
+                                    ui.end_row();
+                                }
+                                if matches!(r.style, RingStyle::CelticWeave | RingStyle::CelticCuff) {
+                                    ui.label("Width:");
+                                    let (list, range): (&[f64], (f64, f64)) = if r.style == RingStyle::CelticWeave {
+                                        (&[5.0, 6.0, 7.0, 8.0, 10.0], (4.0, 12.0))
+                                    } else {
+                                        (&[15.0, 18.0, 20.0, 22.0, 25.0, 30.0], (12.0, 40.0))
+                                    };
+                                    num_pick(ui, "pick_r_weave_mm_30", &mut r.weave_mm, list, 1.0, range, 0, "", " mm")
+                                        .on_hover_text("How far apart the twisted edges are: the band's width");
+                                    ui.end_row();
+                                    ui.label("Loops:");
+                                    let ring = r.style == RingStyle::CelticWeave;
+                                    ui.horizontal(|ui| {
+                                        let mut auto = r.loops == 0;
+                                        if ui
+                                            .checkbox(&mut auto, "Auto")
+                                            .on_hover_text("Loops a little longer than the band is wide")
+                                            .changed()
+                                        {
+                                            // Start from the number it had.
+                                            r.loops = if auto { 0 } else { r.celtic_loops() };
+                                        }
+                                        if auto {
+                                            ui.label(format!("{}", r.celtic_loops()));
+                                        } else {
+                                            let before = r.loops;
+                                            let list: &[u32] = if ring { &[4, 6, 8, 10, 12, 14, 16] } else { &[3, 4, 5, 6, 7, 8, 9, 10, 12] };
+                                            num_pick_u(ui, "pick_r_loops_31", &mut r.loops, list, if ring { (4, 30) } else { (2, 40) }, "")
+                                                .on_hover_text(if ring {
+                                                    "How many loops round the ring (times the wires cross in the middle): an even number, so each wire meets itself underneath"
+                                                } else {
+                                                    "How many loops along the cuff (times the wires cross in the middle)"
+                                                });
+                                            // A ring's loops go up and down by two.
+                                            if ring && r.loops % 2 == 1 {
+                                                r.loops = (if r.loops < before { r.loops - 1 } else { r.loops + 1 }).max(4);
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
                                 }
                                 ui.label("Metal:");
                                 egui::ComboBox::from_id_salt("ring_metal")
@@ -8251,17 +8319,21 @@ fn num_pick(
                 });
         }
         // Typing a value: always when there's no list, else after "Other…"
-        // (or when the value isn't one of the usual ones).
+        // (or when the value isn't one of the usual ones). With a list, the
+        // box goes after +, so + stays put when it comes and goes.
         let unusual = !choices.iter().any(|&c| (*v - c).abs() < 1e-9);
-        if choices.is_empty() || other || unusual {
+        let typing = |ui: &mut egui::Ui, v: &mut f64| {
             ui.add(
-                egui::DragValue::new(&mut *v)
+                egui::DragValue::new(v)
                     .range(range.0..=range.1)
                     .speed(if step > 0.0 { step / 4.0 } else { 0.1 })
                     .max_decimals(decimals)
                     .prefix(if choices.is_empty() { prefix } else { "" })
                     .suffix(if choices.is_empty() { suffix } else { "" }),
             );
+        };
+        if choices.is_empty() {
+            typing(ui, &mut *v);
         }
         if step > 0.0
             && ui
@@ -8270,6 +8342,10 @@ fn num_pick(
                 .clicked()
         {
             *v = snap(*v + step);
+        }
+        if !choices.is_empty() && (other || unusual) {
+            ui.add_space(4.0);
+            typing(ui, &mut *v);
         }
     });
     ui.data_mut(|d| d.insert_temp(other_id, other));
