@@ -101,6 +101,22 @@ impl RingStyle {
         RingStyle::CUFFS.contains(&self)
     }
     /// A bangle or a cuff (sized from the wrist), not a ring.
+    /// Made of parts that can each be a different metal: the braids and
+    /// Celtic weaves.
+    pub fn can_mix(self) -> bool {
+        matches!(
+            self,
+            RingStyle::BraidedRing | RingStyle::BraidedCuff | RingStyle::CelticWeave | RingStyle::CelticCuff
+        )
+    }
+    /// What the parts are called, when each can be its own metal: the
+    /// first (in the shared metal), second and third.
+    pub fn mix_parts(self) -> [&'static str; 3] {
+        match self {
+            RingStyle::CelticWeave | RingStyle::CelticCuff => ["First wave wire", "Second wave wire", "Edges"],
+            _ => ["First strand", "Second strand", "Third strand"],
+        }
+    }
     pub fn is_bracelet(self) -> bool {
         self.is_bangle() || self.is_cuff()
     }
@@ -250,6 +266,11 @@ pub struct WireRing {
     /// Celtic weave: how many loops (times the wires cross in the middle);
     /// 0 picks them to suit the width. Even on a ring.
     pub loops: u32,
+    /// Braids and Celtic weaves: each part its own metal (a braid's second
+    /// and third strands; a weave's second wave wire, and its edges).
+    pub mixed: bool,
+    pub metal2: Metal,
+    pub metal3: Metal,
 }
 
 impl Default for WireRing {
@@ -279,6 +300,9 @@ impl Default for WireRing {
             knot_mm: 11.0,
             weave_mm: 7.0,
             loops: 0,
+            mixed: false,
+            metal2: Metal::SterlingSilver,
+            metal3: Metal::GoldFilled,
         }
     }
 }
@@ -304,6 +328,9 @@ pub struct RingProgress {
     pub bend: f64,
     /// More coil bands after the first (bundled bangle), 0-1.
     pub more: f64,
+    /// A woven or braided ring turned round on the mandrel, bringing its
+    /// join from underneath to the top, 0-1.
+    pub roll: f64,
 }
 
 impl RingProgress {
@@ -318,6 +345,7 @@ impl RingProgress {
             spiral: 1.0,
             bend: 1.0,
             more: 1.0,
+            roll: 0.0,
         }
     }
 }
@@ -1257,6 +1285,7 @@ impl WireRing {
             spiral: 0.0,
             bend: 1.0,
             more: 1.0,
+            roll: 0.0,
         };
         let stages = self.stages();
         let mut start = 0.0;
@@ -1332,7 +1361,9 @@ impl WireRing {
              ; triquetra knot size and Celtic weave width, mm\n\
              knot_mm = {}\nweave_mm = {}\n\
              ; Celtic weave loops (0: to suit the width)\n\
-             loops = {}\n",
+             loops = {}\n\
+             ; braids and Celtic weaves: each part its own metal\n\
+             mixed = {}\nmetal2 = {}\nmetal3 = {}\n",
             self.style.key(),
             fmt_size(self.size),
             self.gauge,
@@ -1354,7 +1385,10 @@ impl WireRing {
             self.bands,
             self.knot_mm,
             self.weave_mm,
-            self.loops
+            self.loops,
+            self.mixed,
+            self.metal2.key(),
+            self.metal3.key()
         )
     }
 
@@ -1390,6 +1424,9 @@ impl WireRing {
             "knot_mm" => self.knot_mm = num(self.knot_mm).clamp(8.0, 22.0),
             "weave_mm" => self.weave_mm = num(self.weave_mm).clamp(4.0, 40.0),
             "loops" => self.loops = int(self.loops).min(60),
+            "mixed" => self.mixed = v.eq_ignore_ascii_case("true"),
+            "metal2" => self.metal2 = Metal::parse(v).unwrap_or(self.metal2),
+            "metal3" => self.metal3 = Metal::parse(v).unwrap_or(self.metal3),
             _ => {}
         }
     }
@@ -1400,6 +1437,8 @@ impl WireRing {
             "Ring: style"
         } else if self.size != before.size || self.wrist_in != before.wrist_in {
             "Ring: size"
+        } else if (self.mixed, self.metal2, self.metal3) != (before.mixed, before.metal2, before.metal3) {
+            "Ring: metals"
         } else if self.stone != before.stone {
             "Ring: stone"
         } else {

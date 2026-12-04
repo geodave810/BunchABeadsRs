@@ -118,7 +118,7 @@ impl Metal {
         }
     }
 
-    fn parse(s: &str) -> Option<Metal> {
+    pub(crate) fn parse(s: &str) -> Option<Metal> {
         let t = norm(s);
         if t == "argentium" {
             return Some(Metal::Argentium); // files from 0.19.0-0.19.5

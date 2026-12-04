@@ -6499,12 +6499,16 @@ impl BeadApp {
                                     RingStyle::WovenCuff => Some((&[3u32, 4, 5, 6][..], (3, 6), "Rows of the frame wire, side by side")),
                                     RingStyle::StoneCuff => Some((&[3u32, 4, 5][..], (3, 5), "Frame wires side by side: the outer two go round the stone")),
                                     RingStyle::ScrollCuff => Some((&[2u32, 3, 4, 5][..], (2, 5), "Heavy wires side by side, each ending in a spiral")),
-                                    RingStyle::BraidedCuff => Some((&[1u32, 2, 3, 4][..], (1, 4), "Wires side by side in each of the three strands")),
-                                    RingStyle::BraidedRing => Some((&[1u32, 2, 3][..], (1, 3), "Wires side by side in each of the three strands")),
+                                    RingStyle::BraidedCuff => Some((&[1u32, 2, 3, 4][..], (1, 4), "Wires side by side in each of the plait's three strands (the plait always has three)")),
+                                    RingStyle::BraidedRing => Some((&[1u32, 2, 3][..], (1, 3), "Wires side by side in each of the plait's three strands (the plait always has three)")),
                                     _ => None,
                                 };
                                 if let Some((list, range, tip)) = wires {
-                                    ui.label(if r.style == RingStyle::WovenCuff { "Rows:" } else { "Wires:" });
+                                    ui.label(match r.style {
+                                        RingStyle::WovenCuff => "Rows:",
+                                        RingStyle::BraidedRing | RingStyle::BraidedCuff => "Wires per strand:",
+                                        _ => "Wires:",
+                                    });
                                     r.wires = r.wires.clamp(range.0, range.1);
                                     num_pick_u(ui, "pick_r_wires_27", &mut r.wires, list, range, "").on_hover_text(tip);
                                     ui.end_row();
@@ -6700,6 +6704,30 @@ impl BeadApp {
                                         }
                                     });
                                 ui.end_row();
+                                // Braids and Celtic weaves: each part can be its own metal.
+                                if r.style.can_mix() {
+                                    let parts = r.style.mix_parts();
+                                    ui.label("");
+                                    ui.checkbox(&mut r.mixed, "Mix metals").on_hover_text(format!(
+                                        "{} in the metal above, and the others in metals of their own (copper and silver, say). The list gives each metal's wire.",
+                                        parts[0]
+                                    ));
+                                    ui.end_row();
+                                    if r.mixed {
+                                        for (k, name) in parts.iter().enumerate().skip(1) {
+                                            ui.label(format!("{name}:"));
+                                            let m = if k == 1 { &mut r.metal2 } else { &mut r.metal3 };
+                                            egui::ComboBox::from_id_salt(("ring_metal", k))
+                                                .selected_text(m.label())
+                                                .show_ui(ui, |ui| {
+                                                    for x in Metal::ALL {
+                                                        ui.selectable_value(&mut *m, x, x.label());
+                                                    }
+                                                });
+                                            ui.end_row();
+                                        }
+                                    }
+                                }
                             });
                         let tool = match self.wire.ring.style {
                             s if s.is_cuff() => "You need an oval bracelet mandrel",
