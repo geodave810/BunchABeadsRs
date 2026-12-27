@@ -478,6 +478,8 @@ impl WireRing {
         self.twist_mm = match style {
             RingStyle::CelticWeave => 2.0,
             RingStyle::CelticCuff => 2.5,
+            // 16 ga doesn't twist evenly much tighter.
+            RingStyle::TwistedBangle => 4.0,
             _ => d.twist_mm,
         };
         self.weave_mm = if style == RingStyle::CelticCuff { 22.0 } else { d.weave_mm };
@@ -1074,7 +1076,7 @@ impl WireRing {
                 (2.0 * per_end + self.knot_len(), 0.0)
             }
             RingStyle::Twisted => {
-                let each = (round + 0.5 * g.r + ct * coil_round(d * 1.6, d * 1.6)) * 1.1 + hold;
+                let each = (round + 0.5 * g.r + ct * coil_round(d * 1.6, d * 1.6)) * twist_factor(d, self.twist_mm) + hold;
                 (2.0 * each, 0.0)
             }
             RingStyle::Coiled => {
@@ -1189,7 +1191,8 @@ impl WireRing {
                 .replace("{size}", &size)
                 .replace("{n}", &n.to_string())
                 .replace("{ct}", &ct.to_string())
-                .replace("{tw}", &mm(self.twist_mm));
+                .replace("{tw}", &mm(self.twist_mm))
+                .replace("{tw_note}", &twist_note(self.d(), self.twist_mm));
             let k = r.steps.len() + 1;
             r.steps.push(format!("{k}. {t}"));
         }
@@ -1233,7 +1236,7 @@ impl WireRing {
             ],
             RingStyle::Twisted => vec![
                 cut,
-                (5.0, "Hold the two wires together at one end (in a vise or pin vise) and twist them evenly, about one twist every {tw} mm."),
+                (5.0, "Hold the two wires together at one end (in a vise or pin vise) and twist them evenly, about one twist every {tw} mm.{tw_note}"),
                 (6.0, "Bend the twisted wire round the mandrel at size {size}, so the ends overlap at the top."),
                 (6.0, "Coil each end {ct} times round the band on the other side of the overlap. Trim the ends on the inside and press them in."),
                 (1.5, "The join sits at the top of the ring."),
@@ -1547,12 +1550,64 @@ pub fn fmt_size(s: f64) -> String {
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// How much longer each wire of a twisted pair is than the twisted length:
+/// each wire goes round a circle a wire wide (pi x wire) in each twist, so
+/// it's the long side of a triangle with the twist length.
+pub(crate) fn twist_factor(d: f64, twist_mm: f64) -> f64 {
+    let p = twist_mm.clamp(1.5, 8.0);
+    (p * p + (PI * d).powi(2)).sqrt() / p
+}
+
+/// About as tight as a pair of this wire twists evenly, mm per twist.
+pub(crate) fn tightest_twist(d: f64) -> f64 {
+    (3.0 * d * 2.0).ceil() / 2.0
+}
+
+/// Twist step: a warning when the twist is tighter than the wire takes.
+pub(crate) fn twist_note(d: f64, twist_mm: f64) -> String {
+    let most = tightest_twist(d);
+    if twist_mm < most - 1e-9 {
+        format!(" That is very tight for this wire: about one twist every {most:.1} mm is as tight as it twists evenly.")
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn norm(v: [f64; 3]) -> f64 {
         (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
+
+    #[test]
+    fn twisted_wire_long_enough() {
+        // 20 ga (0.81 mm) at one twist every 3 mm takes about 31% more wire.
+        assert!((twist_factor(gauge_mm(20), 3.0) - 1.31).abs() < 0.01);
+        assert_eq!(twist_note(gauge_mm(20), 3.0), "");
+        assert!(!twist_note(gauge_mm(16), 3.0).is_empty(), "16 ga at 3 mm is too tight");
+        for style in [RingStyle::Twisted, RingStyle::TwistedBangle] {
+            let mut r = WireRing::default();
+            r.set_style(style);
+            if style == RingStyle::TwistedBangle {
+                assert_eq!(r.twist_mm, 4.0);
+            }
+            for tw in [2.0, 3.0, 5.0, 8.0] {
+                r.twist_mm = tw;
+                let d = r.d();
+                // The twisted wire as drawn, against what the cut list gives.
+                let drawn: f64 = r
+                    .scene(&RingProgress::done(), Metal::Copper)
+                    .tubes
+                    .iter()
+                    .filter(|t| (t.d - d).abs() < 1e-9)
+                    .map(|t| t.pts.windows(2).map(|w| norm([w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]])).sum::<f64>())
+                    .sum();
+                let cut = r.wire_needed().0;
+                assert!(cut > drawn, "{style:?} at {tw} mm: cut {cut:.0} mm, drawn {drawn:.0} mm");
+            }
+        }
     }
 
     #[test]

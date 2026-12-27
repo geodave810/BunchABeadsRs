@@ -280,6 +280,9 @@ impl StoneWrap {
         if self.is_drilled() {
             return self.brio_scene(metal);
         }
+        if self.is_donut() {
+            return self.donut_scene(metal);
+        }
         let geo = self.geo();
         let body = Body::new(self);
         let (n, df, db, sp) = (self.n(), self.df(), self.db(), self.sp());
@@ -359,7 +362,7 @@ impl StoneWrap {
                     );
                 }
             }
-            WrapStyle::Cage | WrapStyle::Freeform | WrapStyle::Briolette | WrapStyle::Drop | WrapStyle::Tree => {
+            WrapStyle::Cage | WrapStyle::Freeform | WrapStyle::Briolette | WrapStyle::Drop | WrapStyle::Tree | WrapStyle::DonutBail | WrapStyle::DonutSpokes | WrapStyle::DonutSpiral | WrapStyle::DonutHoleBead => {
                 for (i, (w, hid)) in geo.wires.iter().zip(&geo.hidden).enumerate() {
                     let edge_wire = self.style == WrapStyle::Cage && i == 0;
                     // Split the wire at its back crossings, so each piece keeps its side.

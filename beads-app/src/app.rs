@@ -5758,6 +5758,8 @@ impl BeadApp {
                 && drawn.thick_mm == st.thick_mm
                 && drawn.look == st.look
                 && drawn.seed == st.seed
+                && drawn.hole_mm == st.hole_mm
+                && drawn.style.donut() == st.style.donut()
         });
         let busy = ctx.input(|i| i.pointer.any_down());
         if !fresh && (!busy || self.stone_tex.is_none()) {
@@ -5856,6 +5858,23 @@ impl BeadApp {
                                     "No stone: a ring of wire with a tree of twisted thin wires inside it, roots \
                                      at the bottom and branches wrapped round the top, with bead chips for leaves."
                                 }
+                                WrapStyle::DonutBail => {
+                                    "A donut (pi stone): one wire through the hole and round the top. The ends come \
+                                     up over the front and back, meet above it, and the long end makes a wrapped loop."
+                                }
+                                WrapStyle::DonutSpokes => {
+                                    "A donut with 3 to 7 wires round it like spokes, spread across the top. The ends \
+                                     are gathered above it, bound together, and the middle one makes the loop."
+                                }
+                                WrapStyle::DonutSpiral => {
+                                    "A donut's simple bail, with the tail brought down over the front and round \
+                                     along the stone into a flat spiral."
+                                }
+                                WrapStyle::DonutHoleBead => {
+                                    "A donut with a bead in the middle of the hole, on a wire across it. Each end \
+                                     wraps round the donut at the side and runs up the edge; they meet above it, \
+                                     and one makes the loop."
+                                }
                             })
                             .small(),
                         );
@@ -5951,6 +5970,126 @@ impl BeadApp {
                                      is shared with Wire Links.",
                                 )
                                 .small(),
+                            );
+                        } else if style.donut() {
+                            ui.label(RichText::new("The donut").strong());
+                            egui::Grid::new("donut_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label("Size:");
+                                    num_pick(ui, "pick_st_donut_w_32", &mut st.width_mm, &[25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0], 1.0, (15.0, 80.0), 0, "", " mm across")
+                                        .on_hover_text("Across the outside");
+                                    st.height_mm = st.width_mm;
+                                    ui.end_row();
+                                    ui.label("Hole:");
+                                    let most = (st.width_mm - 6.0).max(3.0);
+                                    num_pick(ui, "pick_st_hole_mm_33", &mut st.hole_mm, &[6.0, 8.0, 10.0, 12.0, 15.0, 20.0], 1.0, (3.0, most), 0, "", " mm across")
+                                        .on_hover_text("Across the hole in the middle");
+                                    st.hole_mm = st.hole_mm.min(most);
+                                    ui.end_row();
+                                    ui.label("Thickness:");
+                                    num_pick(ui, "pick_st_donut_t_34", &mut st.thick_mm, &[4.0, 5.0, 6.0, 7.0, 8.0], 0.5, (2.0, 15.0), 1, "", " mm")
+                                        .on_hover_text("Front to back");
+                                    ui.end_row();
+                                    ui.label("Look:");
+                                    ui.horizontal(|ui| {
+                                        egui::ComboBox::from_id_salt("donut_look")
+                                            .selected_text(st.look_name())
+                                            .show_ui(ui, |ui| {
+                                                for (i, p) in PRESETS.iter().enumerate() {
+                                                    ui.selectable_value(&mut st.look, i, p.name);
+                                                }
+                                            });
+                                        if ui
+                                            .button("New pattern")
+                                            .on_hover_text("The same colours, a different stone")
+                                            .clicked()
+                                        {
+                                            st.seed = st.seed.wrapping_add(1);
+                                        }
+                                    });
+                                    ui.end_row();
+                                });
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("The wrap").strong());
+                            egui::Grid::new("donut_wrap_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label("Wire:");
+                                    gauge_box(ui, "stone_donut_gauge", &mut st.drop_gauge);
+                                    ui.end_row();
+                                    if style == WrapStyle::DonutSpokes {
+                                        ui.label("Spokes:");
+                                        num_pick_u(ui, "pick_st_spokes_35", &mut st.spokes, &[3, 5, 7], (3, 7), " wires")
+                                            .on_hover_text("Wires round the donut, spread across its top (odd numbers keep it even)");
+                                        ui.end_row();
+                                    }
+                                    ui.label("Loop:");
+                                    num_pick(ui, "pick_st_bail_mm_36", &mut st.bail_mm, &[3.0, 4.0, 5.0, 6.0], 0.5, (2.0, 12.0), 1, "", " mm inside")
+                                        .on_hover_text("The wrapped loop the necklace goes through");
+                                    ui.end_row();
+                                    ui.label("Neck wraps:");
+                                    num_pick_u(ui, "pick_st_wraps_37", &mut st.wraps, &[2, 3, 4, 5, 6, 8], (2, 8), " turns")
+                                        .on_hover_text("Round the neck under the loop");
+                                    ui.end_row();
+                                    ui.label("Metal:");
+                                    egui::ComboBox::from_id_salt("stone_metal_donut")
+                                        .selected_text(self.wire.metal.label())
+                                        .show_ui(ui, |ui| {
+                                            for m in Metal::ALL {
+                                                ui.selectable_value(&mut self.wire.metal, m, m.label());
+                                            }
+                                        });
+                                    ui.end_row();
+                                });
+                            ui.label(
+                                RichText::new(
+                                    "Round wire, half hard: 20 ga for a simple bail or spiral, 22 ga for spokes. \
+                                     The metal is shared with Wire Links.",
+                                )
+                                .small(),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Beads").strong());
+                            egui::Grid::new("donut_bead_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label("Above the donut:");
+                                    num_pick_u(ui, "pick_st_bail_beads_38", &mut st.bail_beads, &[0, 1, 2, 3], (0, 3), " beads")
+                                        .on_hover_text("Threaded on the long end between the donut and the loop");
+                                    ui.end_row();
+                                    if style == WrapStyle::DonutSpokes {
+                                        ui.label("On the spokes:");
+                                        ui.checkbox(&mut st.spoke_beads, "A bead on each spoke")
+                                            .on_hover_text("Each sits in the middle of the front of the donut");
+                                        ui.end_row();
+                                    }
+                                    let used = st.bail_beads > 0
+                                        || style == WrapStyle::DonutHoleBead
+                                        || (style == WrapStyle::DonutSpokes && st.spoke_beads);
+                                    ui.label("Bead:");
+                                    ui.add_enabled_ui(used, |ui| {
+                                        egui::ComboBox::from_id_salt("donut_bead_look")
+                                            .selected_text(PRESETS.get(st.bead_look).map_or("", |p| p.name))
+                                            .show_ui(ui, |ui| {
+                                                for (i, p) in PRESETS.iter().enumerate() {
+                                                    ui.selectable_value(&mut st.bead_look, i, p.name);
+                                                }
+                                            });
+                                    });
+                                    ui.end_row();
+                                    ui.label("Bead size:");
+                                    ui.add_enabled_ui(used, |ui| {
+                                        num_pick(ui, "pick_st_bead_mm_39", &mut st.bead_mm, &[4.0, 6.0, 8.0, 10.0], 0.5, (2.0, 14.0), 1, "", " mm")
+                                            .on_hover_text("Beads on the spokes or in the hole are made smaller if they wouldn't fit");
+                                    });
+                                    ui.end_row();
+                                });
+                            ui.label(
+                                RichText::new("The beads' colours come from the Bead Maker list.").small(),
                             );
                         } else {
                             ui.label(RichText::new("The stone").strong());
@@ -6610,7 +6749,8 @@ impl BeadApp {
                                     }
                                     RingStyle::Twisted | RingStyle::TwistedBangle | RingStyle::CelticWeave | RingStyle::CelticCuff => {
                                         ui.label("Twist:");
-                                        num_pick(ui, "pick_r_twist_mm_22", &mut r.twist_mm, &[2.0, 2.5, 3.0, 4.0, 5.0], 0.5, (1.5, 8.0), 1, "one every ", " mm");
+                                        num_pick(ui, "pick_r_twist_mm_22", &mut r.twist_mm, &[2.0, 2.5, 3.0, 4.0, 5.0], 0.5, (1.5, 8.0), 1, "one every ", " mm")
+                                            .on_hover_text("Tighter twists take more wire; the cut list allows for it");
                                         ui.end_row();
                                     }
                                     RingStyle::Stone | RingStyle::StoneCuff => {
@@ -7040,6 +7180,9 @@ impl BeadApp {
             WrapStyle::Briolette => "Briolette wrap",
             WrapStyle::Drop => "Top-drilled drop wrap",
             WrapStyle::Tree => "Tree of life",
+            WrapStyle::DonutBail | WrapStyle::DonutSpokes | WrapStyle::DonutSpiral | WrapStyle::DonutHoleBead => {
+                "Donut wrap"
+            }
         };
         let Some(path) = platform::save_file(
             &format!("{name}.pdf"),
@@ -7079,7 +7222,7 @@ impl BeadApp {
                 st.tree_gauge,
                 self.wire.metal.in_text()
             )
-        } else if st.style.drilled() {
+        } else if st.style.drilled() || st.style.donut() {
             format!(
                 "Stone Wraps  -  {}, {} ga round {}  -  {date}",
                 st.style.label().to_lowercase(),
@@ -7470,7 +7613,9 @@ impl BeadApp {
                     AnimSource::Stone => {
                         let behind = !matches!(self.wire.stone.style, WrapStyle::Frame | WrapStyle::Tree);
                         ui.label(
-                            RichText::new(if behind {
+                            RichText::new(if self.wire.stone.style.donut() {
+                                "Uses the donut and wrap set on the Stone Wraps tab, in 3D. It turns round at the end."
+                            } else if behind {
                                 "Uses the stone and wrap set on the Stone Wraps tab. Dashed lines: wire behind the stone."
                             } else {
                                 "Uses the stone and frame set on the Stone Wraps tab."

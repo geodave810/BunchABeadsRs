@@ -17,16 +17,35 @@
     <link data-trunk rel="copy-file" href="web-extra/.htaccess" />
 
     <style>
-        html, body { overflow: hidden; margin: 0; padding: 0; height: 100%; width: 100%; background: #f0f0f0; }
+        html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #f0f0f0; }
+        /* A thin bar on top, the program in the middle (it fills whatever is left), a line at the bottom. */
+        body { display: flex; flex-direction: column; font-family: "Segoe UI", Ubuntu, sans-serif; }
+        .top-bar, .bottom-bar { flex: none; background: #2a2018; color: #d9cbb8; font-size: 13px; }
+        .top-bar { padding: 4px 12px; }
+        .bottom-bar { padding: 4px 12px; text-align: center; }
+        .top-bar a, .bottom-bar a { color: #f0c46a; text-decoration: none; }
+        .top-bar a:hover, .bottom-bar a:hover { text-decoration: underline; }
+        .support { margin: 0; line-height: 1.5; }
+        #app { flex: 1; position: relative; min-height: 0; }
         canvas { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
         #loading_text {
             position: absolute; top: 45%; left: 0; right: 0; text-align: center;
-            font-family: "Segoe UI", Ubuntu, sans-serif; font-size: 20px; color: #444;
+            font-size: 20px; color: #444;
         }
     </style>
 </head>
 <body>
-    <canvas id="the_canvas_id"></canvas>
-    <div id="loading_text">Loading Bunch-a-Beads…</div>
+    <div class="top-bar">
+        <a class="home-link" href="https://www.zewind.com/">&larr; zewind.com</a>
+    </div>
+    <div id="app">
+        <canvas id="the_canvas_id"></canvas>
+        <div id="loading_text">Loading Bunch-a-Beads…</div>
+    </div>
+    <div class="bottom-bar">
+        <p class="support">Free to use. If you find it useful and would like to support future improvements,
+            you can <a href="https://buymeacoffee.com/geodave" target="_blank" rel="noopener">☕ buy me a coffee</a>.
+            Entirely optional, always appreciated. · <a href="https://www.zewind.com/">More tools at zewind.com</a></p>
+    </div>
 </body>
 </html>

@@ -25,6 +25,9 @@ use std::f64::consts::{PI, TAU};
 mod briolette;
 #[path = "tree.rs"]
 mod tree;
+#[path = "donut.rs"]
+mod donut;
+use donut::DonutProgress;
 use tree::BTreeProgress;
 #[path = "stone3d.rs"]
 mod stone3d;
@@ -50,16 +53,30 @@ pub enum WrapStyle {
     Drop,
     /// The tree of life: a wire tree in a ring, with bead chips for leaves.
     Tree,
+    /// A donut (pi stone): one wire through the hole, its ends meeting above
+    /// the top in a wrapped loop.
+    DonutBail,
+    /// A donut with 3 to 7 wires round it like spokes, gathered into the loop.
+    DonutSpokes,
+    /// A donut's simple bail, its tail going on into a spiral on the front.
+    DonutSpiral,
+    /// A donut with a bead in the middle of its hole, on a wire across it
+    /// whose ends wrap round the donut at the sides and meet above it.
+    DonutHoleBead,
 }
 
 impl WrapStyle {
-    pub const ALL: [WrapStyle; 6] = [
+    pub const ALL: [WrapStyle; 10] = [
         WrapStyle::Frame,
         WrapStyle::Cage,
         WrapStyle::Freeform,
         WrapStyle::Briolette,
         WrapStyle::Drop,
         WrapStyle::Tree,
+        WrapStyle::DonutBail,
+        WrapStyle::DonutSpokes,
+        WrapStyle::DonutSpiral,
+        WrapStyle::DonutHoleBead,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -69,6 +86,10 @@ impl WrapStyle {
             WrapStyle::Briolette => "Briolette (drilled side to side)",
             WrapStyle::Drop => "Top-drilled drop (front to back)",
             WrapStyle::Tree => "Tree of life",
+            WrapStyle::DonutBail => "Donut: simple bail",
+            WrapStyle::DonutSpokes => "Donut: wrapped spokes",
+            WrapStyle::DonutSpiral => "Donut: spiral front",
+            WrapStyle::DonutHoleBead => "Donut: bead in the hole",
         }
     }
     fn key(self) -> &'static str {
@@ -79,11 +100,22 @@ impl WrapStyle {
             WrapStyle::Briolette => "briolette",
             WrapStyle::Drop => "drop",
             WrapStyle::Tree => "tree",
+            WrapStyle::DonutBail => "donut",
+            WrapStyle::DonutSpokes => "donut-spokes",
+            WrapStyle::DonutSpiral => "donut-spiral",
+            WrapStyle::DonutHoleBead => "donut-hole-bead",
         }
     }
     /// A drilled stone on a wrapped loop (no cabochon).
     pub fn drilled(self) -> bool {
         matches!(self, WrapStyle::Briolette | WrapStyle::Drop)
+    }
+    /// A donut (pi stone), held by wire through its hole.
+    pub fn donut(self) -> bool {
+        matches!(
+            self,
+            WrapStyle::DonutBail | WrapStyle::DonutSpokes | WrapStyle::DonutSpiral | WrapStyle::DonutHoleBead
+        )
     }
     /// No stone at all (the tree of life).
     pub fn stoneless(self) -> bool {
@@ -185,6 +217,17 @@ pub struct StoneWrap {
     pub tree_gauge: u32,
     pub tree_wires: u32,
     pub leaves: u32,
+    /// Donuts: the hole across, mm (the outside is `width_mm`), and how many
+    /// spokes (wrapped spokes).
+    pub hole_mm: f64,
+    pub spokes: u32,
+    /// Donut beads: on the long end above the donut (0-3), one on each
+    /// spoke's front (wrapped spokes), and their Bead Maker colour (index
+    /// into PRESETS) and size, mm. (The bead in the hole is the same bead.)
+    pub bail_beads: u32,
+    pub spoke_beads: bool,
+    pub bead_look: usize,
+    pub bead_mm: f64,
 }
 
 impl Default for StoneWrap {
@@ -218,6 +261,12 @@ impl Default for StoneWrap {
             tree_gauge: 26,
             tree_wires: 8,
             leaves: 1,
+            hole_mm: 10.0,
+            spokes: 5,
+            bail_beads: 0,
+            spoke_beads: false,
+            bead_look: PRESETS.iter().position(|p| p.name == "Carnelian").unwrap_or(0),
+            bead_mm: 6.0,
         }
     }
 }
@@ -368,6 +417,9 @@ impl StoneWrap {
 
     /// The stone as a picture (domed, in its Bead Maker look), w x h mm at 300 dpi.
     pub fn stone_picture(&self) -> Rgba {
+        if self.is_donut() {
+            return self.donut_picture();
+        }
         let preset = PRESETS.get(self.look).unwrap_or(&PRESETS[0]);
         let spec = BeadSpec {
             material: preset.material,
@@ -388,7 +440,12 @@ impl StoneWrap {
 
     /// Where the stone picture goes, px (x0, y0, x1, y1).
     pub fn stone_rect(&self) -> (f64, f64, f64, f64) {
-        let (w, h) = (self.width_mm.clamp(8.0, 80.0), self.height_mm.clamp(8.0, 80.0));
+        let (w, h) = if self.is_donut() {
+            let w = self.width_mm.clamp(15.0, 80.0);
+            (w, w)
+        } else {
+            (self.width_mm.clamp(8.0, 80.0), self.height_mm.clamp(8.0, 80.0))
+        };
         (
             -w / 2.0 * PX_PER_MM,
             -h / 2.0 * PX_PER_MM,
@@ -819,6 +876,9 @@ impl StoneWrap {
         if self.is_drilled() {
             return self.brio_draw(&BrioProgress::done(), metal);
         }
+        if self.is_donut() {
+            return self.donut_draw(&DonutProgress::done(), metal);
+        }
         self.draw(&Progress::done(self), metal)
     }
 
@@ -1163,6 +1223,14 @@ impl StoneWrap {
                 },
                 metal,
             )
+        } else if self.is_donut() {
+            self.donut_draw(
+                &DonutProgress {
+                    necklace: false,
+                    ..DonutProgress::done()
+                },
+                metal,
+            )
         } else {
             self.draw(
                 &Progress {
@@ -1189,6 +1257,8 @@ impl StoneWrap {
             self.tree_cord_y()
         } else if self.is_drilled() {
             self.brio_cord_y()
+        } else if self.is_donut() {
+            self.donut_cord_y()
         } else {
             self.bail_cord(self.geo().bundle.1).1
         };
@@ -1204,6 +1274,10 @@ impl StoneWrap {
             WrapStyle::Briolette => "Briolette",
             WrapStyle::Drop => "TopDrilledDrop",
             WrapStyle::Tree => "TreeOfLife",
+            WrapStyle::DonutBail => "DonutBail",
+            WrapStyle::DonutSpokes => "DonutSpokes",
+            WrapStyle::DonutSpiral => "DonutSpiral",
+            WrapStyle::DonutHoleBead => "DonutHoleBead",
         };
         let look: String = self.look_name().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let mm = |v: f64| {
@@ -1286,6 +1360,14 @@ impl StoneWrap {
                 },
                 Metal::Copper,
             )
+        } else if self.is_donut() {
+            self.donut_draw(
+                &DonutProgress {
+                    necklace: false,
+                    ..DonutProgress::done()
+                },
+                Metal::Copper,
+            )
         } else {
             self.drawing(Metal::Copper)
         };
@@ -1300,6 +1382,9 @@ impl StoneWrap {
             WrapStyle::Freeform => return self.freeform_report(metal),
             WrapStyle::Briolette | WrapStyle::Drop => return self.brio_report(metal),
             WrapStyle::Tree => return self.tree_report(metal),
+            WrapStyle::DonutBail | WrapStyle::DonutSpokes | WrapStyle::DonutSpiral | WrapStyle::DonutHoleBead => {
+                return self.donut_report(metal)
+            }
             WrapStyle::Frame => {}
         }
         let mut r = WireReport::default();
@@ -1684,6 +1769,30 @@ impl StoneWrap {
     /// each style starts at a size it suits.
     pub fn suit_style(&mut self, from: WrapStyle) {
         let cab = StoneWrap::default();
+        // Donuts: a usual donut and wire on the way in, the usual stone on the way out.
+        let (was_donut, now_donut) = (from.donut(), self.style.donut());
+        if now_donut {
+            if !was_donut {
+                (self.width_mm, self.height_mm, self.thick_mm) = (40.0, 40.0, 6.0);
+                self.hole_mm = 10.0;
+                self.bail_mm = 4.0;
+                self.wraps = 4;
+            }
+            // A bead in the hole wants room round it.
+            if self.style == WrapStyle::DonutHoleBead && self.hole_mm < 14.0 {
+                self.hole_mm = 14.0;
+            }
+            self.drop_gauge = if self.style == WrapStyle::DonutSpokes { 22 } else { 20 };
+            return;
+        }
+        if was_donut {
+            if self.width_mm == 40.0 && self.height_mm == 40.0 && self.thick_mm == 6.0 {
+                (self.width_mm, self.height_mm, self.thick_mm) = (cab.width_mm, cab.height_mm, cab.thick_mm);
+            }
+            self.drop_gauge = cab.drop_gauge;
+            self.bail_mm = cab.bail_mm;
+            self.wraps = cab.wraps;
+        }
         let (was, now) = (from.drilled(), self.style.drilled());
         let at = |w: &StoneWrap, s: StoneShape, a: f64, b: f64, c: f64| {
             w.shape == s && w.width_mm == a && w.height_mm == b && w.thick_mm == c
@@ -1721,6 +1830,14 @@ impl StoneWrap {
             || a.leaves != b.leaves
         {
             "Stone: tree of life"
+        } else if a.bail_beads != b.bail_beads
+            || a.spoke_beads != b.spoke_beads
+            || a.bead_look != b.bead_look
+            || a.bead_mm != b.bead_mm
+        {
+            "Stone: donut beads"
+        } else if a.hole_mm != b.hole_mm || a.spokes != b.spokes {
+            "Stone: donut"
         } else if a.belts != b.belts {
             "Stone: belts"
         } else if a.loops != b.loops || a.front_spiral != b.front_spiral || a.wrap_seed != b.wrap_seed {
@@ -1751,13 +1868,17 @@ impl StoneWrap {
             s.trim_end_matches('0').trim_end_matches('.').to_string()
         };
         format!(
-            "[Stone]\n; frame, cage, freeform, briolette, drop or tree\nstyle = {}\nbelts = {}\nloops = {}\nfront_spiral = {}\nwrap_seed = {}\n; oval, teardrop, teardrop-down, rectangle or marquise\nshape = {}\nwidth_mm = {}\nheight_mm = {}\nthick_mm = {}\n\
+            "[Stone]\n; frame, cage, freeform, briolette, drop, tree, donut, donut-spokes, donut-spiral or donut-hole-bead\nstyle = {}\nbelts = {}\nloops = {}\nfront_spiral = {}\nwrap_seed = {}\n; oval, teardrop, teardrop-down, rectangle or marquise\nshape = {}\nwidth_mm = {}\nheight_mm = {}\nthick_mm = {}\n\
              ; a Bead Maker colour\nlook = {}\nseed = {}\nframe_wires = {}\nframe_gauge = {}\nbind_gauge = {}\n\
              bindings = {}\nwraps = {}\nprongs = {}\nbail_mm = {}\n; split (around the necklace's centre bead) or together\nbail = {}\nbail_bead_mm = {}\n\
              ; drilled stones (briolette, drop): the hole below the top, a wrapped cap, the wire, facets\n\
              drill_mm = {}\ncap = {}\ndrop_gauge = {}\nfaceted = {}\n\
              ; tree of life: the ring's wire, the tree's wire, how many tree wires, chips on each end\n\
-             ring_gauge = {}\ntree_gauge = {}\ntree_wires = {}\nleaves = {}\n",
+             ring_gauge = {}\ntree_gauge = {}\ntree_wires = {}\nleaves = {}\n\
+             ; donuts: the hole across, how many spokes\n\
+             hole_mm = {}\nspokes = {}\n\
+             ; donut beads: how many above the donut, one on each spoke, their Bead Maker colour and size\n\
+             bail_beads = {}\nspoke_beads = {}\nbead_look = {}\nbead_mm = {}\n",
             self.style.key(),
             self.belts,
             self.loops,
@@ -1785,7 +1906,13 @@ impl StoneWrap {
             self.ring_gauge,
             self.tree_gauge,
             self.tree_wires,
-            self.leaves
+            self.leaves,
+            mm(self.hole_mm),
+            self.spokes,
+            self.bail_beads,
+            self.spoke_beads,
+            PRESETS.get(self.bead_look).map_or("", |p| p.name),
+            mm(self.bead_mm)
         )
     }
 
@@ -1836,6 +1963,16 @@ impl StoneWrap {
             "tree_gauge" => self.tree_gauge = int(self.tree_gauge).clamp(22, 30),
             "tree_wires" => self.tree_wires = int(self.tree_wires).clamp(3, 16),
             "leaves" => self.leaves = int(self.leaves).min(3),
+            "hole_mm" => self.hole_mm = num(self.hole_mm).clamp(3.0, 40.0),
+            "spokes" => self.spokes = int(self.spokes).clamp(3, 7),
+            "bail_beads" => self.bail_beads = int(self.bail_beads).min(3),
+            "spoke_beads" => self.spoke_beads = v.trim().eq_ignore_ascii_case("true"),
+            "bead_look" => {
+                if let Some(i) = PRESETS.iter().position(|p| p.name.eq_ignore_ascii_case(v.trim())) {
+                    self.bead_look = i;
+                }
+            }
+            "bead_mm" => self.bead_mm = num(self.bead_mm).clamp(2.0, 14.0),
             _ => {}
         }
     }
@@ -2068,6 +2205,9 @@ pub struct StoneAnimation {
     metal: Metal,
     pub captions: Vec<String>,
     pub secs: Vec<f64>,
+    /// A donut's stone mesh and the animation's size: slow to make, so made
+    /// once rather than for every frame.
+    donut_cache: Option<Box<(StoneMesh, f64)>>,
 }
 
 impl StoneAnimation {
@@ -2084,6 +2224,18 @@ impl StoneAnimation {
                 metal,
                 captions,
                 secs,
+                donut_cache: None,
+            };
+        }
+        if wrap.is_donut() {
+            let secs = StoneAnimation::donut_secs(wrap);
+            captions.truncate(secs.len());
+            return StoneAnimation {
+                wrap: wrap.clone(),
+                metal,
+                captions,
+                secs,
+                donut_cache: Some(wrap.donut_cache(metal)),
             };
         }
         if wrap.is_drilled() {
@@ -2095,6 +2247,7 @@ impl StoneAnimation {
                 metal,
                 captions,
                 secs,
+                donut_cache: None,
             };
         }
         if wrap.style == WrapStyle::Freeform {
@@ -2133,6 +2286,7 @@ impl StoneAnimation {
             metal,
             captions,
             secs,
+            donut_cache: None,
         }
     }
 
@@ -2244,6 +2398,9 @@ impl StoneAnimation {
 
     /// The picture at time `t`.
     pub fn frame(&self, t: f64) -> AnimFrame {
+        if self.wrap.is_donut() {
+            return self.donut_frame(t);
+        }
         if self.wrap.is_tree() {
             let (p, step) = self.tree_progress(t.clamp(0.0, self.duration()));
             let mut f = self.wrap.tree_draw(&p, self.metal);
@@ -2266,6 +2423,9 @@ impl StoneAnimation {
     /// side wide enough for the bindings. The long straight wires at the start
     /// run off the sides, so the stone stays big enough to see.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
+        if self.wrap.is_donut() {
+            return self.donut_bounds();
+        }
         let total = self.duration();
         let drilled = self.wrap.is_drilled() || self.wrap.is_tree();
         let from: f64 = self.secs.iter().take(if drilled { 3 } else { 4 }).sum();
@@ -2757,6 +2917,99 @@ mod tests {
     }
 
     #[test]
+    fn donuts() {
+        let styles = [
+            WrapStyle::DonutBail,
+            WrapStyle::DonutSpokes,
+            WrapStyle::DonutSpiral,
+            WrapStyle::DonutHoleBead,
+        ];
+        // Each style plain, then with beads above (and on the spokes).
+        for (style, beads) in styles.into_iter().flat_map(|s| [(s, 0), (s, 2)]) {
+            let mut w = StoneWrap::default();
+            let old = w.style;
+            w.style = style;
+            w.suit_style(old);
+            let hole = if style == WrapStyle::DonutHoleBead { 14.0 } else { 10.0 };
+            assert_eq!((w.width_mm, w.hole_mm), (40.0, hole));
+            w.bail_beads = beads;
+            w.spoke_beads = beads > 0;
+            let b = w.donut();
+            let s = w.scene3d(Metal::Copper);
+            assert!(!s.stone.tris.is_empty() && !s.tubes.is_empty());
+            // No wire inside the stone: everything round the ring is outside its section.
+            for t in s.tubes.iter().filter(|t| t.d < 1.4) {
+                for q in &t.pts {
+                    let rho = q[0].hypot(q[1]);
+                    if rho > b.ri + 0.3 && rho < b.ro - 0.3 {
+                        assert!(q[2].abs() >= b.half_t(rho) - 0.05, "{style:?}: wire in the stone at {q:?}");
+                    }
+                }
+            }
+            // The beads: on the spokes, in the hole, above; none in the stone
+            // or each other.
+            let spoke_beads = if style == WrapStyle::DonutSpokes && beads > 0 { 5 } else { 0 };
+            let hole_bead = usize::from(style == WrapStyle::DonutHoleBead);
+            assert_eq!(s.beads.len(), beads as usize + spoke_beads + hole_bead, "{style:?}");
+            for (i, &(c, r, _)) in s.beads.iter().enumerate() {
+                let rho = c[0].hypot(c[1]);
+                if rho > b.ri - r && rho < b.ro + r {
+                    assert!(c[2].abs() >= b.half_t(rho) + r - 0.2, "{style:?}: bead in the stone at {c:?}");
+                }
+                for &(c2, r2, _) in &s.beads[i + 1..] {
+                    let gap = ((c[0] - c2[0]).powi(2) + (c[1] - c2[1]).powi(2) + (c[2] - c2[2]).powi(2)).sqrt();
+                    assert!(gap >= r + r2 - 0.05, "{style:?}: beads overlap at {c:?} {c2:?}");
+                }
+            }
+            if hole_bead == 1 {
+                let r = s.beads.iter().find(|x| x.0 == [0.0, 0.0, 0.0]).unwrap().1;
+                assert!(r < b.ri - b.d, "the bead fits the hole with wire beside it");
+            }
+            // The spokes: one wire each, spread over the top.
+            let n = if style == WrapStyle::DonutSpokes { 5 } else { 1 };
+            assert_eq!(b.spokes.len(), n);
+            let bead_items: usize = w
+                .report(Metal::Copper)
+                .items
+                .iter()
+                .filter(|x| x.1.starts_with("Bead "))
+                .map(|x| x.0)
+                .sum();
+            assert_eq!(bead_items, s.beads.len(), "{style:?}: beads in the list");
+            assert!(b.spokes.iter().all(|a| a.abs() < 1.0));
+            // The list and Show Me How line up.
+            let r = w.report(Metal::Copper);
+            let anim = StoneAnimation::new(&w, Metal::Copper);
+            assert_eq!(anim.captions.len(), r.steps.len(), "{style:?}");
+            assert_eq!(anim.secs.len(), r.steps.len(), "{style:?}");
+            assert_eq!(r.cut_list.len(), if n == 1 { 1 } else { 2 });
+            assert!(r.wire_inches > 3.0 && r.wire_inches < 60.0, "{style:?}: {}", r.wire_inches);
+            let f = anim.frame(anim.duration() * 0.5);
+            assert!(f.scene.is_some());
+            let (bx0, _, bx1, _) = anim.bounds();
+            assert!(bx1 > bx0);
+            // A flat picture, a pendant for the Pendants tab, a size.
+            assert!(w.picture(Metal::Copper, 200, [255, 255, 255]).is_some());
+            let (pic, cord) = w.pendant_picture(Metal::Copper);
+            assert!(pic.width > 0 && cord > 0.0 && cord < pic.height as f64 / 3.0);
+            let (drop, across) = w.size_mm();
+            let tall = 70.0 + 2.0 * b.br * beads as f64;
+            // (Wire round the sides of the bead in the hole adds a little.)
+            let wide = if hole_bead == 1 { 3.0 * b.d + 1.0 } else { 1.0 };
+            assert!(across > 39.0 && across < 40.0 + wide && drop > 45.0 && drop < tall, "{drop} {across}");
+        }
+        // Back to a cabochon: the usual stone again.
+        let mut w = StoneWrap {
+            style: WrapStyle::DonutBail,
+            ..StoneWrap::default()
+        };
+        w.suit_style(WrapStyle::Frame);
+        w.style = WrapStyle::Frame;
+        w.suit_style(WrapStyle::DonutBail);
+        assert_eq!(w.width_mm, StoneWrap::default().width_mm);
+    }
+
+    #[test]
     fn file_round_trip() {
         let w = StoneWrap {
             shape: StoneShape::Marquise,
@@ -2787,6 +3040,12 @@ mod tests {
             tree_gauge: 28,
             tree_wires: 11,
             leaves: 2,
+            hole_mm: 12.5,
+            spokes: 6,
+            bail_beads: 2,
+            spoke_beads: true,
+            bead_look: 3,
+            bead_mm: 5.5,
         };
         let mut back = StoneWrap::default();
         for line in w.write().lines() {

@@ -27,7 +27,9 @@
 //! wrist) and `h` out from the inside.
 
 use crate::beadmaker::PRESETS;
-use crate::ring::{add_mandrel, along, at, fmt_size, out, prefix3, smooth3, RingProgress, RingStyle, WireRing, LANE};
+use crate::ring::{
+    add_mandrel, along, at, fmt_size, out, prefix3, smooth3, twist_factor, twist_note, RingProgress, RingStyle, WireRing, LANE,
+};
 use crate::stone::{coil3, norm3, Body, Scene3d, StoneMesh, Tube};
 use crate::wire::{gauge_mm, Metal, WireReport};
 use std::f64::consts::{PI, TAU};
@@ -1161,7 +1163,7 @@ impl WireRing {
             RingStyle::TwistedBangle => {
                 let r = r_in + 1.05 * d;
                 let k = (12.0 / r).min(1.0);
-                let each = (TAU * r + 0.75 * k * r + ct * coil_round(d * 1.6, d * 1.6)) * 1.1 + 25.0;
+                let each = (TAU * r + 0.75 * k * r + ct * coil_round(d * 1.6, d * 1.6)) * twist_factor(d, self.twist_mm) + 25.0;
                 (2.0 * each, 2, 0.0)
             }
             RingStyle::BeadedBangle => {
@@ -1393,6 +1395,7 @@ impl WireRing {
                 .replace("{ct}", &self.ct().min(if self.style.is_bangle() && self.style != RingStyle::BundledBangle && self.style != RingStyle::TwistedBangle { 8 } else { 12 }).to_string())
                 .replace("{more}", &(self.bands.clamp(2, 8) - 1).to_string())
                 .replace("{tw}", &mm(self.twist_mm))
+                .replace("{tw_note}", &twist_note(self.d(), self.twist_mm))
                 .replace("{beads}", &beads.to_string())
                 .replace("{len}", &format!("{:.0} mm ({:.1} in)", len, len / 25.4))
                 .replace("{gap}", &format!("{:.0} mm (1 in)", gap))
@@ -1431,7 +1434,7 @@ impl WireRing {
             ],
             RingStyle::TwistedBangle => vec![
                 (2.5, "Cut two pieces of wire as in the cut list and straighten them.", Part::Cut),
-                (5.0, "Hold the two wires together at one end (in a vise or pin vise) and twist them evenly, about one twist every {tw} mm.", Part::Twist),
+                (5.0, "Hold the two wires together at one end (in a vise or pin vise) and twist them evenly, about one twist every {tw} mm.{tw_note}", Part::Twist),
                 (6.0, "Bend the twisted wire round the bangle mandrel, so the ends overlap at the top.", Part::Band),
                 (6.0, "Coil each end {ct} times round the band on the other side of the overlap. Trim the ends on the inside and press them in.", Part::Coils),
                 (1.5, "The join sits at the top of the bangle.", Part::Pause),
