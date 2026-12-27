@@ -97,6 +97,14 @@ fn smooth(p: &[(f64, f64)], step: f64) -> (Vec<(f64, f64)>, Vec<usize>) {
 }
 
 impl Tree {
+    /// A strand's length with the twist, mm.
+    pub fn twisted_len(&self, k: usize) -> f64 {
+        self.twisted(k, usize::MAX)
+            .windows(2)
+            .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2) + (w[1].2 - w[0].2).powi(2)).sqrt())
+            .sum()
+    }
+
     /// A strand's points with the twist: (x, y, depth), depth > 0 towards you.
     pub fn twisted(&self, k: usize, upto: usize) -> Vec<(f64, f64, f64)> {
         let st = &self.strands[k];
@@ -270,12 +278,14 @@ impl StoneWrap {
     }
 
     /// Thin wire to cut for each wire (two strands), and the ring wire, mm.
-    fn tree_wire(&self, t: &Tree) -> (f64, f64) {
+    pub(super) fn tree_wire(&self, t: &Tree) -> (f64, f64) {
         let wrap = RING_TURNS as f64 * PI * (t.dr + t.dt);
         let thin = (0..t.strands.len() / 2)
             .map(|w| {
-                let a = path_len(&t.strands[2 * w].pts) + path_len(&t.strands[2 * w + 1].pts);
-                a * 1.1 + wrap * 3.0 + 2.0 * HOLD
+                // Both ends of the wire as twisted (round each other, so
+                // longer than the path they follow), measured in 3D.
+                let a = t.twisted_len(2 * w) + t.twisted_len(2 * w + 1);
+                a + wrap * 3.0 + 2.0 * HOLD
             })
             .fold(0.0, f64::max);
         let ring = TAU * t.r + 2.0 * ((t.y_top - t.y_wraps) + t.wraps as f64 * PI * 2.0 * t.dr) + TAU * t.rl + 30.0;

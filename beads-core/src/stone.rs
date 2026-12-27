@@ -2787,6 +2787,52 @@ mod tests {
     }
 
     #[test]
+    fn tree_wire_long_enough() {
+        // Each thin wire: its two twisted ends and three ring wraps (one where
+        // it folds over the bottom, one at each end) as drawn in 3D, against
+        // the cut list.
+        let len = |t: &Tube| -> f64 {
+            t.pts
+                .windows(2)
+                .map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt())
+                .sum()
+        };
+        for width in [20.0, 35.0, 50.0, 65.0, 80.0] {
+            for gauge in [22, 24, 26, 28, 30] {
+                for wires in [3, 5, 8, 12, 16] {
+                    let mut w = StoneWrap {
+                        style: WrapStyle::Tree,
+                        tree_wires: wires,
+                        leaves: 0,
+                        ..StoneWrap::default()
+                    };
+                    w.suit_style(WrapStyle::Frame);
+                    w.width_mm = width;
+                    w.height_mm = width;
+                    w.tree_gauge = gauge;
+                    let t = w.tree();
+                    let n = wires as usize;
+                    let s = w.scene3d(Metal::Copper);
+                    // The ring, the 2n strands, n root wraps, 2n end wraps.
+                    assert!(s.tubes.len() > 5 * n);
+                    let (thin, _) = w.tree_wire(&t);
+                    for k in 0..n {
+                        let drawn = len(&s.tubes[1 + 2 * k])
+                            + len(&s.tubes[2 + 2 * k])
+                            + len(&s.tubes[1 + 2 * n + k])
+                            + len(&s.tubes[1 + 3 * n + 2 * k])
+                            + len(&s.tubes[2 + 3 * n + 2 * k]);
+                        assert!(
+                            thin > drawn,
+                            "{width} mm, {gauge} ga, {wires} wires, wire {k}: cut {thin:.0} mm, drawn {drawn:.0} mm"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tree_of_life_fills_its_ring() {
         for (wires, leaves) in [(4, 0), (8, 1), (14, 3)] {
             let mut w = StoneWrap {
